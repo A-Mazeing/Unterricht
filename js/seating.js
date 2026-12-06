@@ -1,0 +1,484 @@
+// Seat plan view. Lesson mode: Space picks a student, a click marks absent,
+// right-click / long press records praise or a disruption.
+// Edit mode (teacher only): classes, students, seats, activity, statistics.
+import { localDate } from './core.js';
+import * as K from './classroom.js';
+import { pick, recentPicks, LEVELS, LABELS, TITLES } from './picker.js';
+import { $, el, toast, ask, confirmed, promptText } from './dom.js';
+import { profileEditor } from './support.js';
+import { profile } from './grades.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const clean = (t) => String(t).replace(/\s+/g, ' ').trim().slice(0, 40);
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v)) || lo));
+const roomName = (cls) => cls.rooms.find((r) => r.id === cls.roomId)?.name ?? '';
+const RATE = { '+': 1, o: 0, 0: 0, '-': -1 }; // keys for the quick rating
+
+export function initSeating({ core, change, openReport }) {
+  let editing = false;
+  let selectedId = null; // edit mode: selected student
+  let moving = false; // edit mode: next seat click moves the selected student
+  let pickedId = null; // lesson mode: highlighted student
+  let lastAction = null; // { type: 'pick' | 'disruption' | 'praise', classId, studentId, ts } for undo
+  let lastPick = null; // { classId, studentId, ts } of the last call, for the quick rating
+  let animating = false;
+  let classId = localStorage.getItem('cockpit-class');
+
+  const settings = () => core.state.settings;
+  const current = () => core.state.classes.find((c) => c.id === classId) ?? core.state.classes[0] ?? null;
+  const since = () => Date.now() - settings().fairnessDays * 864e5;
+  const dayStart = () => new Date().setHours(0, 0, 0, 0);
+
+  // Looks the class up again inside the change: a sync may have replaced the state meanwhile.
+  const changeClass = (fn, id = current()?.id) => change((s) => {
+    const c = s.classes.find((k) => k.id === id);
+    if (c) fn(c);
+  });
+  const changeSelected = (fn) => {
+    const id = selectedId;
+    return changeClass((c) => { const x = c.students.find((k) => k.id === id); if (x) fn(x); });
+  };
+
+  function showResult(text) {
+    $('#pick-result').textContent = text;
+    $('#pick-result').hidden = !text;
+    $('#pick-hint').hidden = Boolean(text);
+  }
+
+  // ---------- rendering ----------
+
+  function render() {
+    const cls = current();
+    classId = cls?.id ?? null;
+    $('#class-select').replaceChildren(...core.state.classes.map((c) => el('option', { value: c.id, textContent: c.name, selected: c === cls })));
+    $('#class-select').hidden = !cls;
+    $('#room-select').hidden = !cls || cls.rooms.length < 2;
+    $('#room-select').replaceChildren(...(cls?.rooms ?? []).map((r) => el('option', { value: r.id, textContent: r.name, selected: r.id === cls.roomId })));
+    $('#no-class').hidden = Boolean(cls);
+    $('#toolbar').hidden = $('#workspace').hidden = !cls;
+    if (!cls) return;
+    $('#editor').hidden = !editing;
+    document.body.classList.toggle('editing', editing);
+    $('#btn-edit .label').textContent = editing ? 'Fertig' : 'Bearbeiten';
+    $('#btn-edit').setAttribute('aria-pressed', editing);
+    $('#btn-view .label').textContent = settings().view === 'teacher' ? 'Lehrersicht' : 'Klassensicht';
+    $('#pick-hint').replaceChildren(...(editing
+      ? ['Bearbeiten: Schüler auf einen anderen Platz ziehen, anklicken für Name, Aktivität, Tags und Nachteilsausgleich.']
+      : [el('kbd', { textContent: 'Leertaste' }), ' zieht jemanden · Klick auf einen Platz: fehlt heute · Rechtsklick: Meldung, Lob oder Störung']));
+    // The accommodation of the picked student, for the teacher only: hidden while the screen may be projected.
+    const picked = pickedId && cls.students.find((k) => k.id === pickedId);
+    $('#pick-note').textContent = picked?.nta ? `ⓘ ${picked.nta}` : '';
+    $('#pick-note').hidden = !picked?.nta || editing || settings().discreet;
+    $('#btn-pick').disabled = editing;
+    $('#btn-undo').disabled = editing || !lastAction;
+    const rated = lastPick && cls.students.find((k) => k.id === lastPick.studentId)?.ratings.find((r) => r.ts === lastPick.ts)?.v;
+    $('#rate').hidden = !lastPick || editing || settings().discreet;
+    for (const b of $('#rate').querySelectorAll('button')) b.setAttribute('aria-pressed', Number(b.dataset.v) === rated);
+    $('#btn-discreet').setAttribute('aria-pressed', settings().discreet);
+    renderGrid(cls);
+    if (editing) renderEditor(cls);
+  }
+
+  function renderGrid(cls) {
+    const teacher = settings().view === 'teacher'; // rotated by 180°: front row at the bottom
+    const absent = K.absentIds(cls, localDate());
+    const bySeat = new Map(cls.students.filter((s) => s.seat).map((s) => [s.seat.join(), s]));
+    const cells = [];
+    for (let i = 0; i < cls.rows; i++) {
+      for (let j = 0; j < cls.cols; j++) {
+        const seat = teacher ? [cls.rows - 1 - i, cls.cols - 1 - j] : [i, j];
+        cells.push(seatCell(seat, bySeat.get(seat.join()), absent));
+      }
+    }
+    $('#room').classList.toggle('teacher', teacher);
+    $('#room').classList.toggle('editing', editing);
+    $('#grid').style.gridTemplateColumns = `repeat(${cls.cols}, minmax(0, 1fr))`;
+    $('#grid').replaceChildren(...cells);
+  }
+
+  function seatCell(seat, s, absent) {
+    const where = `Reihe ${seat[0] + 1}, Platz ${seat[1] + 1}`;
+    if (!s) {
+      if (!editing) return el('div', { className: 'seat empty' });
+      const b = el('button', { type: 'button', className: 'seat empty', ariaLabel: `Freier Platz, ${where}` });
+      dropTarget(b, seat);
+      b.onclick = () => { if (moving && selectedId) move(selectedId, seat); };
+      return b;
+    }
+    const b = el('button', { type: 'button', className: 'seat occupied' }, el('span', { className: 'name', textContent: s.name }));
+    b.dataset.id = s.id;
+    if (editing) {
+      b.append(el('span', { className: `badge a${s.activity}`, textContent: LABELS[s.activity], title: TITLES[s.activity] }));
+      if (s.nta) b.append(el('span', { className: 'nta-mark', textContent: 'ⓘ', title: `Nachteilsausgleich: ${s.nta}` }));
+      b.classList.toggle('selected', s.id === selectedId);
+      b.ariaLabel = `${s.name}, ${where}, Aktivität ${LABELS[s.activity]}`;
+      b.draggable = true;
+      b.ondragstart = (e) => e.dataTransfer.setData('text/plain', s.id);
+      dropTarget(b, seat);
+      b.onclick = () => (moving && selectedId && selectedId !== s.id ? move(selectedId, seat) : select(s.id));
+    } else {
+      const isAbsent = absent.has(s.id);
+      const todayCount = (list) => (settings().discreet ? 0 : list.filter((d) => d.ts >= dayStart()).length);
+      const today = todayCount(s.disruptions);
+      const praised = todayCount(s.praise);
+      b.classList.toggle('absent', isAbsent);
+      b.classList.toggle('picked', s.id === pickedId);
+      if (today) b.append(el('span', { className: 'dbadge', textContent: today, title: 'Störungen heute' }));
+      if (praised) b.append(el('span', { className: 'pbadge', textContent: `★${praised > 1 ? praised : ''}`, title: 'Lob heute' }));
+      b.title = `${isAbsent ? 'Fehlt heute – klicken: doch da' : 'Klicken: fehlt heute'} · Rechtsklick: Lob oder Störung`;
+      b.ariaLabel = `${s.name}${isAbsent ? ', fehlt heute' : ''}${praised ? `, ${praised}-mal gelobt` : ''}${today ? `, ${today} Störungen heute` : ''}`;
+      b.onclick = () => changeClass((c) => K.toggleAbsent(c, s.id, localDate()));
+      // contextmenu also fires on a long press on touch screens and on Shift+F10.
+      b.oncontextmenu = (e) => { e.preventDefault(); openMenu(b, s.id); };
+    }
+    return b;
+  }
+
+  // ---------- lesson mode: praise and disruptions ----------
+
+  // Small menu next to the seat. It deliberately shows no name, since the class may see the screen.
+  function openMenu(anchor, studentId) {
+    const menu = $('#seat-menu');
+    const item = (text, run) => el('button', { type: 'button', role: 'menuitem', textContent: text, onclick: () => { closeMenu(); run(); } });
+    menu.replaceChildren(
+      item('✋ War dran (hat sich gemeldet)', () => callOn(studentId)),
+      el('div', { className: 'menu-col' },
+        el('p', { className: 'menu-title', textContent: 'Lob notieren' }),
+        ...settings().praise.map((text) => item(text, () => record('praise', studentId, text))),
+        item('Eigene Notiz …', async () => {
+          const text = (await promptText('Lob oder positive Notiz', 'Was war gut?', '', 120))?.replace(/\s+/g, ' ').trim();
+          if (text) record('praise', studentId, text);
+        })),
+      el('div', { className: 'menu-col' },
+        el('p', { className: 'menu-title', textContent: 'Störung notieren' }),
+        ...settings().categories.map((cat) => item(cat, () => record('disruption', studentId, cat)))),
+    );
+    menu.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const m = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - m.width - 8))}px`;
+    menu.style.top = `${r.bottom + 4 + m.height > innerHeight ? Math.max(8, r.top - m.height - 4) : r.bottom + 4}px`;
+    menu.querySelector('button')?.focus();
+  }
+  const closeMenu = () => { $('#seat-menu').hidden = true; };
+  addEventListener('pointerdown', (e) => { if (!e.target.closest('#seat-menu')) closeMenu(); }, true);
+  addEventListener('resize', closeMenu);
+
+  async function record(type, studentId, text) {
+    const cls = current();
+    const ts = Date.now();
+    const action = { type, classId: cls.id, studentId, ts };
+    lastAction = action;
+    await changeClass((c) => (type === 'praise' ? K.addPraise : K.addDisruption)(c, studentId, text, ts), cls.id);
+    toast(type === 'praise' ? 'Lob notiert' : 'Störung notiert', { label: 'Rückgängig', run: () => undo(action) });
+  }
+
+  function renderEditor(cls) {
+    $('#grid-rows').value = cls.rows;
+    $('#grid-cols').value = cls.cols;
+    $('#room-info').textContent = `Sitzplan für: ${roomName(cls)}${cls.rooms.length > 1 ? ' (oben umschalten)' : ''}`;
+    $('#room-delete').disabled = cls.rooms.length < 2;
+
+    const s = cls.students.find((x) => x.id === selectedId);
+    $('#student-panel').hidden = !s;
+    if (s) {
+      if (document.activeElement !== $('#st-name')) $('#st-name').value = s.name;
+      $('#st-activity').replaceChildren(...LEVELS.map((a) => el('button', {
+        type: 'button', textContent: LABELS[a], title: TITLES[a], className: a === s.activity ? 'on' : '',
+        onclick: () => changeSelected((x) => { x.activity = a; }),
+      })));
+      $('#st-move').textContent = moving ? 'Ziel-Platz anklicken … (Esc)' : 'Verschieben';
+      if (!$('#st-profile textarea:focus')) $('#st-profile').replaceChildren(...profileEditor(s, settings().tags, changeSelected));
+      $('#st-unseat').disabled = !s.seat;
+    }
+
+    const loose = cls.students.filter((x) => !x.seat);
+    $('#unseated').replaceChildren(...loose.map((x) => el('li', {}, el('button', {
+      type: 'button', textContent: x.name, className: x.id === selectedId ? 'selected' : '', draggable: true,
+      onclick: () => select(x.id), ondragstart: (e) => e.dataTransfer.setData('text/plain', x.id),
+    }))));
+    if (!loose.length) $('#unseated').append(el('li', { className: 'muted', textContent: 'Alle haben einen Platz.' }));
+
+    const from = since();
+    $('#stats-days').textContent = settings().fairnessDays;
+    $('#stats tbody').replaceChildren(...[...cls.students].sort((a, b) => a.name.localeCompare(b.name, 'de')).map((x) => el('tr', {},
+      el('td', { textContent: x.name }), el('td', { textContent: LABELS[x.activity] }),
+      el('td', { textContent: recentPicks(x, from) }), el('td', { textContent: x.picks.length }))));
+  }
+
+  // ---------- edit mode ----------
+
+  function dropTarget(node, seat) {
+    node.ondragover = (e) => e.preventDefault();
+    node.ondrop = (e) => { e.preventDefault(); move(e.dataTransfer.getData('text/plain'), seat); };
+  }
+  function move(id, seat) {
+    moving = false;
+    selectedId = id;
+    return changeClass((c) => K.moveStudent(c, id, seat));
+  }
+  function select(id) {
+    selectedId = selectedId === id ? null : id;
+    moving = false;
+    render();
+  }
+
+  $('#unseated-wrap').ondragover = (e) => e.preventDefault();
+  $('#unseated-wrap').ondrop = (e) => { e.preventDefault(); move(e.dataTransfer.getData('text/plain'), null); };
+
+  $('#btn-edit').onclick = () => {
+    editing = !editing;
+    selectedId = pickedId = lastPick = null;
+    moving = false;
+    showResult('');
+    render();
+  };
+  // The class view is for the projector, so it switches discreet mode on (and the teacher view off again).
+  $('#btn-view').onclick = () => change((s) => {
+    s.settings.view = s.settings.view === 'teacher' ? 'student' : 'teacher';
+    s.settings.discreet = s.settings.view === 'student';
+  });
+  const toggleDiscreet = () => change((s) => { s.settings.discreet = !s.settings.discreet; });
+  $('#btn-discreet').onclick = toggleDiscreet;
+  $('#btn-report').onclick = () => openReport(current());
+  $('#class-select').onchange = (e) => {
+    classId = e.target.value;
+    localStorage.setItem('cockpit-class', classId);
+    selectedId = pickedId = lastAction = lastPick = null;
+    showResult('');
+    render();
+  };
+
+  $('#class-new').onclick = $('#no-class-new').onclick = async () => {
+    const name = clean(await promptText('Neue Klasse', 'Name der Klasse, z. B. 7b') ?? '');
+    if (!name) return;
+    const cls = K.newClass(name);
+    classId = cls.id;
+    localStorage.setItem('cockpit-class', classId);
+    editing = true;
+    change((s) => s.classes.push(cls));
+  };
+  $('#class-rename').onclick = async () => {
+    const name = clean(await promptText('Klasse umbenennen', 'Neuer Name', current().name) ?? '');
+    if (name) changeClass((c) => { c.name = name; });
+  };
+  $('#class-delete').onclick = async () => {
+    const { id, name } = current();
+    if (!await confirmed(`Klasse „${name}“ löschen?`, 'Alle Schüler, Ziehungen, Störungen und Ergebnisse dieser Klasse werden gelöscht. Ältere Stände bleiben im Drive-Backup.', 'Löschen', true)) return;
+    selectedId = null;
+    change((s) => { s.classes = s.classes.filter((k) => k.id !== id); });
+  };
+  $('#room-select').onchange = (e) => {
+    e.target.blur(); // a focused select would take the arrow keys meant for the lesson plan
+    selectedId = pickedId = lastPick = null;
+    showResult('');
+    changeClass((c) => K.switchRoom(c, e.target.value));
+  };
+  $('#room-new').onclick = async () => {
+    const name = clean(await promptText('Neuer Raum', 'Name des Raums, z. B. Fachraum 2.13') ?? '');
+    if (name) changeClass((c) => K.addRoom(c, name));
+  };
+  $('#room-rename').onclick = async () => {
+    const name = clean(await promptText('Raum umbenennen', 'Neuer Name', roomName(current())) ?? '');
+    if (name) changeClass((c) => { c.rooms.find((r) => r.id === c.roomId).name = name; });
+  };
+  $('#room-delete').onclick = async () => {
+    if (!await confirmed(`Raum „${roomName(current())}“ löschen?`, 'Seine Sitzordnung geht verloren, Störungen und Ziehungen bleiben.', 'Löschen', true)) return;
+    changeClass((c) => K.deleteRoom(c, c.roomId));
+  };
+  $('#btn-print').onclick = () => {
+    const cls = current();
+    $('#print-title').textContent = `${cls.name} · ${roomName(cls)} · Sitzplan, Stand ${new Date().toLocaleDateString('de-DE')}`;
+    print();
+  };
+  $('#btn-suggest').onclick = async () => {
+    const cls = current();
+    const from = Date.now() - 30 * 864e5;
+    const trouble = new Map(cls.students.map((s) => [s.id, Math.min(3, s.disruptions.filter((d) => d.ts >= from).length)]));
+    const front = new Set(cls.students.filter((s) => profile(cls, s, { since: from, tags: settings().tags }).status === 'focus').map((s) => s.id));
+    const { value } = await ask({
+      title: 'Sitzplan-Vorschlag',
+      text: 'Die Schüler tauschen nur die belegten Plätze untereinander; wer nicht betroffen ist, bleibt möglichst sitzen.\n\n'
+        + `• Störer trennen: ${[...trouble.values()].filter(Boolean).length} Schüler mit Störungen in den letzten 30 Tagen sitzen nicht neben- oder hintereinander.\n`
+        + `• Fokus nach vorne: ${front.size} Schüler mit Fokus (Auswertung → Förderung) kommen nach vorne.\n\n`
+        + 'Danach kannst du von Hand umsetzen oder alles rückgängig machen.',
+      buttons: [['Beides', 'both'], ['Nur Störer trennen', 'apart'], ['Nur Fokus nach vorne', 'front'], ['Abbrechen', '']],
+    });
+    if (!value) return;
+    const moves = K.suggestSeats(cls, { trouble: value === 'front' ? new Map() : trouble, front: value === 'apart' ? new Set() : front });
+    if (!moves.size) return toast('Nichts zu verbessern – der Sitzplan bleibt.');
+    const before = new Map(cls.students.filter((s) => moves.has(s.id)).map((s) => [s.id, s.seat]));
+    const { id, roomId } = cls;
+    const apply = (seats) => changeClass((c) => {
+      if (c.roomId === roomId) for (const s of c.students) if (seats.has(s.id)) s.seat = seats.get(s.id);
+    }, id);
+    await apply(moves);
+    toast(`${moves.size} Schüler umgesetzt`, { label: 'Rückgängig', run: () => apply(before) });
+  };
+  $('#grid-rows').onchange = $('#grid-cols').onchange = () =>
+    changeClass((c) => K.resize(c, clamp($('#grid-rows').value, 1, 12), clamp($('#grid-cols').value, 1, 14)));
+
+  $('#names-add').onclick = () => {
+    const names = $('#names').value.split(/\r?\n/).map(clean).filter(Boolean);
+    if (!names.length) return;
+    $('#names').value = '';
+    changeClass((c) => K.addStudents(c, names));
+  };
+
+  $('#st-name').onchange = (e) => { const name = clean(e.target.value); if (name) changeSelected((x) => { x.name = name; }); };
+  $('#st-move').onclick = () => { moving = !moving; render(); };
+  $('#st-unseat').onclick = () => changeSelected((x) => { x.seat = null; });
+  $('#st-delete').onclick = async () => {
+    const s = current().students.find((x) => x.id === selectedId);
+    if (!s || !await confirmed(`„${s.name}“ löschen?`, 'Ziehungen, Störungen, Lob, Fehltage, Bewertungen, Ergebnisse und Tags dieser Person werden mitgelöscht.', 'Löschen', true)) return;
+    selectedId = null;
+    changeClass((c) => { c.students = c.students.filter((k) => k.id !== s.id); });
+  };
+
+  // ---------- lesson mode: picking ----------
+
+  async function roulette() {
+    if (!settings().animation || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const seats = [...document.querySelectorAll('#grid .seat.occupied:not(.absent)')];
+    if (seats.length < 2) return;
+    let lit = null;
+    for (let i = 0, delay = 40; i < 10; i++, delay *= 1.15) { // ~0.8 s, slowing down
+      lit?.classList.remove('flash');
+      lit = seats[Math.floor(Math.random() * seats.length)];
+      lit.classList.add('flash');
+      await sleep(delay);
+    }
+    lit.classList.remove('flash');
+  }
+
+  // A pick, drawn or volunteered, counts the same for evening out the turns.
+  async function markPicked(cls, s) {
+    const ts = Date.now();
+    pickedId = s.id;
+    lastAction = lastPick = { type: 'pick', classId: cls.id, studentId: s.id, ts };
+    await changeClass((c) => { c.students.find((k) => k.id === s.id)?.picks.push(ts); }, cls.id);
+    showResult(s.name);
+  }
+
+  function callOn(studentId) {
+    const cls = current();
+    const s = cls?.students.find((k) => k.id === studentId);
+    if (s && !animating) markPicked(cls, s);
+  }
+
+  async function rateLast(v) {
+    if (!lastPick) return;
+    const { classId: id, studentId, ts } = lastPick;
+    await changeClass((c) => K.rate(c, studentId, ts, v), id);
+    // no value shown: the class may see the screen
+    toast('Bewertung notiert', { label: 'Rückgängig', run: () => changeClass((c) => K.rate(c, studentId, ts, null), id) });
+  }
+  $('#rate').onclick = (e) => {
+    const v = e.target.closest('button')?.dataset.v;
+    if (v !== undefined) rateLast(Number(v));
+  };
+
+  async function doPick() {
+    const cls = current();
+    if (!cls || editing || animating) return;
+    const s = pick(cls.students, {
+      weights: settings().weights, since: since(), dayStart: dayStart(), absent: K.absentIds(cls, localDate()),
+    });
+    if (!s) return showResult('Niemand anwesend');
+    animating = true;
+    pickedId = null;
+    showResult('');
+    document.querySelector('#grid .picked')?.classList.remove('picked');
+    try {
+      await roulette();
+      await markPicked(cls, s);
+    } finally {
+      animating = false;
+    }
+  }
+
+  // Undoes the last pick, praise or disruption, whichever came last, or the given one (toast button).
+  async function undo(action = lastAction) {
+    if (!action || animating) return;
+    const { type, classId: id, studentId, ts } = action;
+    if (action === lastAction) lastAction = null;
+    if (type === 'pick' && lastPick?.ts === ts) {
+      pickedId = lastPick = null;
+      showResult('');
+    }
+    await changeClass((c) => {
+      const s = c.students.find((k) => k.id === studentId);
+      if (s && type === 'pick') {
+        s.picks = s.picks.filter((t) => t !== ts);
+        s.ratings = s.ratings.filter((r) => r.ts !== ts);
+      }
+      if (s && type === 'disruption') K.removeDisruption(c, studentId, ts);
+      if (s && type === 'praise') K.removePraise(c, studentId, ts);
+    }, id);
+    toast({ pick: 'Ziehung', disruption: 'Störung', praise: 'Lob' }[type] + ' zurückgenommen');
+  }
+
+  $('#btn-pick').onclick = doPick;
+  $('#btn-undo').onclick = () => undo();
+
+  const typing = (e) => e.target.closest?.('input, textarea, select');
+  addEventListener('keydown', (e) => {
+    if (!core.unlocked || $('#app').hidden || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+    if (!$('#seat-menu').hidden) { // menu open: let its buttons work normally, arrows move between them
+      if (e.key === 'Escape') closeMenu();
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const items = [...$('#seat-menu').querySelectorAll('button')];
+        const i = items.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1);
+        items[(i + items.length) % items.length].focus();
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (moving || selectedId) { moving = false; selectedId = null; render(); }
+      return;
+    }
+    if (editing) return;
+    if (e.key.toLowerCase() === 'd') toggleDiscreet();
+    if (e.key === ' ') {
+      e.preventDefault(); // no scrolling, and a focused seat must not toggle "absent"
+      if (!e.repeat) doPick();
+    } else if (e.key === 'Backspace') {
+      e.preventDefault();
+      undo();
+    } else if (lastPick && e.key.toLowerCase() in RATE) {
+      e.preventDefault();
+      rateLast(RATE[e.key.toLowerCase()]);
+    }
+  });
+  // Buttons fire their click on Space *up*; stop that in lesson mode.
+  addEventListener('keyup', (e) => {
+    if (e.key === ' ' && core.unlocked && !editing && !typing(e) && $('#seat-menu').hidden) e.preventDefault();
+  });
+
+  return {
+    render,
+    current,
+    // What the beamer window shows: seats in class view, the picked name, absences.
+    beamer() {
+      const cls = current();
+      if (!cls) return null;
+      const absent = K.absentIds(cls, localDate());
+      return {
+        title: cls.name, rows: cls.rows, cols: cls.cols, picked: cls.students.find((s) => s.id === pickedId)?.name ?? '',
+        seats: cls.students.filter((s) => s.seat).map((s) => [...s.seat, s.name, s.id === pickedId, absent.has(s.id)]),
+      };
+    },
+    // Removes all names from the page (used when locking).
+    clear() {
+      editing = moving = false;
+      selectedId = pickedId = lastAction = lastPick = null;
+      document.body.classList.remove('editing');
+      closeMenu();
+      showResult('');
+      $('#pick-note').textContent = '';
+      for (const id of ['#grid', '#unseated', '#stats tbody', '#class-select', '#st-activity', '#st-profile']) $(id).replaceChildren();
+      $('#st-name').value = $('#names').value = '';
+    },
+  };
+}

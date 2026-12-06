@@ -1,0 +1,203 @@
+// "Förderung" tab of the report: per student the WÜs and tests from Excel, answers, disruptions,
+// tags and the accommodation (Nachteilsausgleich), those who need attention first.
+// Also the Excel import and the editor for tags and accommodation (used in edit mode too).
+import * as G from './grades.js';
+import { sameClass } from './plans.js';
+import { $, el, toast, notify, confirmed } from './dom.js';
+
+const pct = (p) => (p === null ? '–' : `${Math.round(p * 100)} %`);
+const dateDe = (d) => (d ? d.split('-').reverse().slice(0, 2).join('.') + '.' : '');
+const day = (ts) => new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+const RANK = { focus: 0, ok: 1, good: 2 };
+const FILE = 'xlsx-file'; // handle of the last Excel file (no content), to read it again with one click
+const XLSX_TYPE = { description: 'Excel', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } };
+
+// Tags as toggle chips and the accommodation text of one student. update(fn) changes the stored student.
+export function profileEditor(s, tags, update) {
+  const all = [...tags, ...s.tags.filter((n) => !tags.some((t) => t.name === n)).map((name) => ({ name, tone: 0 }))];
+  return [
+    el('div', { className: 'chips', role: 'group', ariaLabel: 'Tags' }, ...all.map((t) => {
+      const on = s.tags.includes(t.name);
+      return el('button', {
+        type: 'button', className: `chip tone${t.tone}`, textContent: t.name, ariaPressed: String(on),
+        onclick: () => update((x) => { x.tags = on ? x.tags.filter((n) => n !== t.name) : [...x.tags, t.name]; }),
+      });
+    })),
+    el('label', {}, 'Nachteilsausgleich / Hinweis beim Drannehmen',
+      el('textarea', {
+        rows: 2, maxLength: 300, value: s.nta, placeholder: 'z. B. nicht schriftlich an der Tafel drannehmen',
+        onchange: (e) => update((x) => { x.nta = e.target.value.trim(); }),
+      })),
+  ];
+}
+
+export function initSupport({ core, change }) {
+  let classId = null;
+  let since = 0;
+  const open = new Set(); // students whose details are shown
+  let pending = []; // sheets waiting in the import dialog: { sheet, classId, add }
+
+  const cls = () => core.state.classes.find((c) => c.id === classId);
+  const fail = (e) => { if (e.name !== 'AbortError') notify('Excel-Import', e.message); };
+  const updateStudent = (sid) => (fn) => change((st) => {
+    const s = st.classes.find((c) => c.id === classId)?.students.find((x) => x.id === sid);
+    if (s) fn(s);
+  }).then(render);
+
+  function render(id = classId, from = since) {
+    classId = id;
+    since = from;
+    const c = cls();
+    if (!c) return;
+    const tags = core.state.settings.tags;
+    const rows = c.students.map((s) => ({ s, p: G.profile(c, s, { since, tags }) }))
+      .sort((a, b) => RANK[a.p.status] - RANK[b.p.status] || b.p.focus.length - a.p.focus.length || a.s.name.localeCompare(b.s.name, 'de'));
+
+    const n = (status) => rows.filter((r) => r.p.status === status).length;
+    const must = rows.filter((r) => r.p.wue.must).length;
+    $('#focus-sum').replaceChildren(
+      el('span', { className: 'n-focus', textContent: `${n('focus')} mit Fokus` }), ' · ',
+      ...(must ? [el('span', { className: 'must', textContent: `${must} müssen nächste WÜ abgeben` }), ' · '] : []),
+      el('span', { className: 'n-good', textContent: `${n('good')} stehen gut` }));
+    const list = (kind) => c.results.filter((r) => r.kind === kind).map((r) => `${r.title}${r.date ? ` (${dateDe(r.date)})` : ''}`).join(', ');
+    $('#focus-info').textContent = c.results.length
+      ? [list('wue') && `WÜs: ${list('wue')}`, list('test') && `Tests: ${list('test')}`].filter(Boolean).join(' · ')
+      : 'Noch keine WÜs oder Tests importiert. „Excel importieren …“ liest deine WÜ-Liste (ein Blatt pro Klasse).';
+
+    $('#focus-table tbody').replaceChildren(...rows.flatMap(({ s, p }) => {
+      const shown = open.has(s.id);
+      const name = el('button', {
+        type: 'button', className: 'link', ariaExpanded: String(shown),
+        title: s.nta ? `Nachteilsausgleich: ${s.nta}` : 'Details, Tags und Nachteilsausgleich',
+        onclick: () => { if (!open.delete(s.id)) open.add(s.id); render(); },
+      }, `${shown ? '▾' : '▸'} ${s.name}`, s.nta ? el('span', { className: 'nta-inline', textContent: ' ⓘ' }) : '');
+      const neutral = s.tags.filter((t) => !p.focus.includes(t) && !p.good.includes(t));
+      const row = el('tr', {},
+        el('td', {}, el('span', { className: `dot ${p.status}`, title: { focus: 'Fokus', good: 'steht gut', ok: 'unauffällig' }[p.status] }), name),
+        el('td', { className: p.wue.must ? 'must' : '', textContent: p.wue.held ? `${p.wue.written}/${p.wue.held} · ${pct(p.wue.percent)}` : '–' }),
+        el('td', { textContent: p.test.written ? pct(p.test.percent) : '–' }),
+        el('td', { textContent: p.plus || p.minus ? `${p.plus}+ ${p.minus}−` : '' }),
+        el('td', { textContent: p.praise || '' }),
+        el('td', { textContent: p.disruptions || '' }),
+        el('td', {}, el('div', { className: 'chips' },
+          ...p.focus.map((t) => el('span', { className: 'chip focus', textContent: t })),
+          ...p.good.map((t) => el('span', { className: 'chip good', textContent: t })),
+          ...neutral.map((t) => el('span', { className: 'chip tone0', textContent: t })))));
+      if (!shown) return [row];
+      const results = (kind) => c.results.filter((r) => r.kind === kind).map((r) => el('li', {
+        textContent: `${r.title}: ${typeof r.points[s.id] === 'number' ? `${r.points[s.id]} / ${r.max} (${pct(r.points[s.id] / r.max)})` : 'nicht geschrieben'}`,
+      }));
+      const wue = results('wue');
+      const tests = results('test');
+      const praise = [...s.praise].reverse().map((x) => el('li', {}, `${day(x.ts)} – ${x.text} `, el('button', {
+        type: 'button', className: 'link', textContent: 'löschen',
+        onclick: async () => {
+          if (await confirmed('Lob löschen?', `${day(x.ts)} – ${x.text} bei ${s.name}`, 'Löschen', true)) updateStudent(s.id)((k) => { k.praise = k.praise.filter((y) => y.ts !== x.ts); });
+        },
+      })));
+      const list = (items) => (items.length ? el('ul', {}, ...items) : el('p', { className: 'muted', textContent: 'keine' }));
+      return [row, el('tr', { className: 'detail' }, el('td', { colSpan: 7 }, el('div', { className: 'detail-grid' },
+        el('div', {},
+          el('h4', { textContent: 'WÜs' }), list(wue),
+          el('h4', { textContent: 'Tests' }), list(tests),
+          el('h4', { textContent: 'Lob und positive Notizen' }), list(praise)),
+        el('div', {}, el('h4', { textContent: 'Tags' }), ...profileEditor(s, tags, updateStudent(s.id))))))];
+    }));
+    if (!rows.length) $('#focus-table tbody').append(el('tr', {}, el('td', { colSpan: 7, className: 'muted', textContent: 'Noch keine Schüler in dieser Klasse.' })));
+    core.store.get(FILE).then((h) => {
+      $('#xlsx-again').hidden = !h;
+      if (h) $('#xlsx-again span').textContent = `Neu einlesen: ${h.name}`;
+    });
+  }
+
+  // ---------- Excel import ----------
+
+  async function load(file) {
+    const sheets = (await G.readXlsx(await file.arrayBuffer())).map(G.parseSheet).filter((s) => s?.students.length);
+    if (!sheets.length) throw new Error('In der Datei steht keine Tabelle mit einer Spalte „Name“.');
+    const guess = (sheet) => core.state.classes.find((c) => sameClass(c.name, sheet.cls))?.id
+      ?? (sheets.length === 1 ? classId : '') ?? '';
+    pending = sheets.map((sheet) => ({ sheet, classId: guess(sheet), add: false }));
+    $('#xlsx-file').textContent = file.name;
+    renderImport();
+    $('#xlsx').showModal();
+  }
+
+  function renderImport() {
+    const { classes } = core.state;
+    $('#xlsx-list').replaceChildren(...pending.map((p) => {
+      const c = classes.find((k) => k.id === p.classId);
+      const rows = c ? G.matchRows(c, p.sheet) : [];
+      const missing = rows.filter((r) => !r.student).map((r) => r.name);
+      const { items, kind, skipped } = p.sheet;
+      return el('li', {},
+        el('div', { className: 'row' },
+          el('strong', { textContent: `Blatt „${p.sheet.sheet}“${p.sheet.subject ? ` · ${p.sheet.subject}` : ''}` }),
+          el('span', { className: 'spacer' }),
+          el('label', { className: 'inline' }, 'Klasse',
+            el('select', { onchange: (e) => { p.classId = e.target.value; renderImport(); } },
+              el('option', { value: '', textContent: '– nicht importieren –', selected: !c }),
+              ...classes.map((k) => el('option', { value: k.id, textContent: k.name, selected: k === c }))))),
+        el('p', { className: 'muted', textContent: `${items.length} ${kind === 'wue' ? 'WÜ' : 'Test'}${items.length === 1 ? '' : 's'}: ${items.map((i) => i.title).join(', ') || '–'}`
+          + (skipped.length ? ` · ohne Max.-Punkte, nicht übernommen: ${skipped.join(', ')}` : '') }),
+        c ? el('p', { textContent: `${rows.length - missing.length} von ${rows.length} Namen zugeordnet.${missing.length ? ` Nicht gefunden: ${missing.join(', ')}` : ''}` }) : '',
+        c && missing.length ? el('label', { className: 'check' },
+          el('input', { type: 'checkbox', checked: p.add, onchange: (e) => { p.add = e.target.checked; } }),
+          `Nicht gefundene als neue Schüler anlegen (${missing.map(G.shortName).join(', ')})`) : '');
+    }));
+  }
+
+  async function pick() {
+    if (!window.showOpenFilePicker) return $('#xlsx-input').click();
+    const [h] = await showOpenFilePicker({ types: [XLSX_TYPE] });
+    await core.store.put({ [FILE]: h });
+    await load(await h.getFile());
+  }
+
+  async function again() {
+    const h = await core.store.get(FILE);
+    if (!h) return;
+    if (await h.queryPermission() !== 'granted' && await h.requestPermission() !== 'granted') {
+      throw new Error('Der Zugriff auf die Datei wurde nicht erlaubt.');
+    }
+    await load(await h.getFile());
+  }
+
+  $('#xlsx-pick').onclick = () => pick().catch(fail);
+  $('#xlsx-again').onclick = () => again().catch(fail);
+  $('#xlsx-input').onchange = (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) load(file).catch(fail);
+  };
+  $('#xlsx-cancel').onclick = () => $('#xlsx').close();
+  $('#xlsx-do').onclick = async () => {
+    const chosen = pending.filter((p) => p.classId);
+    const done = [];
+    if (chosen.length) {
+      await change((st) => {
+        for (const p of chosen) {
+          const c = st.classes.find((k) => k.id === p.classId);
+          if (!c) continue;
+          const r = G.importSheet(c, p.sheet, p.add);
+          done.push(`${c.name}: ${r.matched + r.added} Schüler, ${p.sheet.items.length} ${p.sheet.kind === 'wue' ? 'WÜ' : 'Test'}${p.sheet.items.length === 1 ? '' : 's'}`);
+        }
+      });
+    }
+    $('#xlsx').close();
+    pending = [];
+    if (done.length) toast(`Importiert – ${done.join(' · ')}`);
+    render();
+  };
+
+  return {
+    render,
+    // When locking: no names stay on the page.
+    clear() {
+      pending = [];
+      open.clear();
+      for (const id of ['#focus-table tbody', '#xlsx-list', '#focus-sum']) $(id).replaceChildren();
+      $('#focus-info').textContent = '';
+    },
+  };
+}

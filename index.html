@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <!-- Only this site's own files may run, load or be contacted: injected content could neither run nor send data away. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; frame-src blob:; object-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unterrichts-Cockpit</title>
+  <meta name="theme-color" content="#1b4677">
+  <script src="js/theme.js"></script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <!-- Icons after Lucide (ISC licence) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="m18 2 4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="m18 14 4 4-4 4"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5Z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
+    <symbol id="i-flip" viewBox="0 0 24 24"><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M15 9h.01M17.8 6.2 19 5M12.2 6.2 11 5"/><path d="m3 21 9-9"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/></symbol>
+  </svg>
+
+  <main id="gate" hidden>
+    <div class="gate-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></div>
+    <h1>Unterrichts-Cockpit</h1>
+    <p class="muted gate-sub">Deine Klassendaten sind verschlüsselt.</p>
+
+    <form id="unlock" hidden>
+      <label>Passwort <input id="unlock-pw" type="password" required autocomplete="current-password"></label>
+      <button class="primary wide">Entsperren</button>
+      <p class="error" role="alert"></p>
+    </form>
+
+    <div id="setup-wrap" hidden>
+      <form id="setup">
+        <h2>Neu einrichten</h2>
+        <p>Das Passwort verschlüsselt alle Daten. <strong>Ohne Passwort kommt niemand an die Daten – auch du nicht.</strong> Schreib es dir sicher auf.</p>
+        <label>Passwort (mind. 12 Zeichen, z. B. drei, vier zufällige Wörter) <input id="setup-pw1" type="password" required minlength="12" autocomplete="new-password"></label>
+        <label>Passwort wiederholen <input id="setup-pw2" type="password" required minlength="12" autocomplete="new-password"></label>
+        <button class="primary wide">Einrichten</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <form id="restore">
+        <h2>Oder: wiederherstellen</h2>
+        <div class="row">
+          <button type="button" id="restore-drive">Aus Drive-Ordner</button>
+          <button type="button" id="restore-file-btn">Aus Datei …</button>
+          <input type="file" id="restore-file" accept=".enc" hidden>
+        </div>
+        <p class="error" role="alert"></p>
+      </form>
+    </div>
+  </main>
+
+  <div id="app" hidden>
+    <header>
+      <h1>Unterrichts-Cockpit</h1>
+      <select id="class-select" aria-label="Klasse"></select>
+      <select id="room-select" aria-label="Raum" hidden></select>
+      <span class="spacer"></span>
+      <span id="clock" class="clock" title="Uhrzeit und Rest der Stunde laut Stundenplan"></span>
+      <button type="button" id="sync-status" title="Backup-Details"></button>
+      <button type="button" id="btn-allow" hidden>Drive-Zugriff erlauben</button>
+      <button type="button" id="btn-help" class="icon-only" title="Tastenkürzel (?)" aria-label="Tastenkürzel"><svg class="icon"><use href="#i-help"/></svg></button>
+      <button type="button" id="btn-full" class="icon-only" title="Vollbild (F)" aria-label="Vollbild" aria-pressed="false"><svg class="icon"><use href="#i-expand"/></svg></button>
+      <button type="button" id="btn-settings"><svg class="icon"><use href="#i-sliders"/></svg><span class="label">Einstellungen</span></button>
+      <button type="button" id="btn-lock" title="Taste L"><svg class="icon"><use href="#i-lock"/></svg><span class="label">Sperren</span></button>
+    </header>
+
+    <div id="no-class" class="content empty-state" hidden>
+      <h2>Willkommen!</h2>
+      <p>Lege deine erste Klasse an. Danach fügst du die Namen ein und setzt sie auf ihre Plätze.</p>
+      <button type="button" id="no-class-new" class="primary">Klasse anlegen</button>
+    </div>
+
+    <div id="toolbar" class="toolbar">
+      <button type="button" id="btn-pick" class="primary" title="Leertaste"><svg class="icon"><use href="#i-shuffle"/></svg><span>Schüler ziehen</span></button>
+      <button type="button" id="btn-undo" title="Letzte Ziehung, Lob oder Störung zurücknehmen (⌫)"><svg class="icon"><use href="#i-undo"/></svg><span class="label">Rückgängig</span></button>
+      <span class="spacer"></span>
+      <div class="tool-group" role="group" aria-label="Werkzeuge">
+        <button type="button" id="btn-timer" aria-pressed="false" title="Countdown für eine Arbeitsphase (Taste T)"><svg class="icon"><use href="#i-timer"/></svg><span class="label">Timer</span></button>
+        <button type="button" id="btn-groups" title="Gruppen bilden"><svg class="icon"><use href="#i-users"/></svg><span class="label">Gruppen</span></button>
+        <button type="button" id="btn-ampel" aria-pressed="false" title="Lautstärke-Ampel über das Mikrofon (nichts wird aufgenommen)"><svg class="icon"><use href="#i-mic"/></svg><span class="label">Ampel</span></button>
+        <button type="button" id="btn-beamer" title="Zweites Fenster für den Beamer öffnen"><svg class="icon"><use href="#i-monitor"/></svg><span class="label">Beamer</span></button>
+      </div>
+      <div class="tool-group" role="group" aria-label="Ansicht">
+        <button type="button" id="btn-discreet" aria-pressed="false" title="Störungen und Hinweise ausblenden, z. B. wenn der Bildschirm gespiegelt wird (Taste D)"><svg class="icon"><use href="#i-eye-off"/></svg><span class="label">Diskret</span></button>
+        <button type="button" id="btn-plan" aria-pressed="false" title="Verlaufsplan ein- und ausblenden (Taste P)"><svg class="icon"><use href="#i-file"/></svg><span class="label">Verlaufsplan</span></button>
+        <button type="button" id="btn-view" title="Sitzplan um 180° drehen; die Klassensicht schaltet Diskret ein"><svg class="icon"><use href="#i-flip"/></svg><span class="label"></span></button>
+      </div>
+      <div class="tool-group" role="group" aria-label="Verwalten">
+        <button type="button" id="btn-report" title="Förderung, Störungen und mündliche Mitarbeit"><svg class="icon"><use href="#i-chart"/></svg><span class="label">Auswertung</span></button>
+        <button type="button" id="btn-edit" aria-pressed="false"><svg class="icon"><use href="#i-pencil"/></svg><span class="label"></span></button>
+      </div>
+    </div>
+
+    <div id="seat-menu" class="seat-menu" role="menu" hidden></div>
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <div id="workspace" class="workspace">
+      <div class="stage">
+        <h2 id="print-title" class="print-only"></h2>
+        <div id="worktimer" class="worktimer" role="timer" aria-label="Arbeitsphase" hidden>
+          <span id="wt-time" class="wt-time"></span>
+          <div class="wt-bar"><i id="wt-fill"></i></div>
+          <div class="wt-buttons">
+            <button type="button" id="wt-pause"></button>
+            <button type="button" id="wt-plus" title="Eine Minute mehr">+1</button>
+            <button type="button" id="wt-stop" class="icon-only" aria-label="Timer beenden" title="Timer beenden"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="pickbar">
+          <p id="pick-hint" class="pick-hint"></p>
+          <p id="pick-result" aria-live="polite" hidden></p>
+          <p id="pick-note" class="pick-note" hidden></p>
+          <div id="rate" class="rate" role="group" aria-label="Antwort bewerten" hidden>
+            <span class="muted">Antwort:</span>
+            <button type="button" data-v="1" title="gut (Taste +)">+</button>
+            <button type="button" data-v="0" title="mittel (Taste o)">o</button>
+            <button type="button" data-v="-1" title="schwach (Taste −)">−</button>
+          </div>
+        </div>
+        <div id="room" class="room">
+          <div class="front">Tafel</div>
+          <div id="grid" class="grid"></div>
+        </div>
+      </div>
+
+      <aside id="plan" class="plan card" aria-label="Verlaufsplan" hidden>
+        <div class="row">
+          <select id="plan-select" aria-label="Verlaufsplan wählen"></select>
+          <button type="button" id="plan-file" title="Verlaufsplan (.docx oder .pdf) öffnen">Öffnen …</button>
+          <button type="button" id="plan-refresh" class="icon-only" title="Drive-Ordner „Verlaufspläne“ neu einlesen" aria-label="Drive-Ordner neu einlesen"><svg class="icon"><use href="#i-refresh"/></svg></button>
+          <button type="button" id="plan-remove" hidden>Entfernen</button>
+          <input type="file" id="plan-input" accept=".docx,.pdf" hidden>
+        </div>
+        <p id="plan-msg" class="muted" aria-live="polite"></p>
+        <div id="plan-view"></div>
+      </aside>
+
+      <aside id="editor" class="card" hidden>
+        <section>
+          <h2>Klasse</h2>
+          <div class="row">
+            <button type="button" id="class-new">Neue Klasse</button>
+            <button type="button" id="class-rename">Umbenennen</button>
+            <button type="button" id="class-delete" class="danger">Löschen</button>
+          </div>
+          <div class="row">
+            <label>Reihen <input id="grid-rows" type="number" min="1" max="12"></label>
+            <label>Plätze pro Reihe <input id="grid-cols" type="number" min="1" max="14"></label>
+          </div>
+          <p id="room-info" class="label"></p>
+          <div class="row">
+            <button type="button" id="room-new" title="Weiterer Sitzplan für diese Klasse, z. B. Fachraum">Neuer Raum</button>
+            <button type="button" id="room-rename">Raum umbenennen</button>
+            <button type="button" id="room-delete" class="danger">Raum löschen</button>
+          </div>
+          <div class="row">
+            <button type="button" id="btn-suggest" title="Störer auseinander, Schüler mit Fokus nach vorne"><svg class="icon"><use href="#i-wand"/></svg>Sitzplan-Vorschlag</button>
+            <button type="button" id="btn-print"><svg class="icon"><use href="#i-print"/></svg>Sitzplan drucken</button>
+          </div>
+        </section>
+
+        <section>
+          <h2>Schüler hinzufügen</h2>
+          <label>Ein Name pro Zeile (Tipp: Vorname + Initial)
+            <textarea id="names" rows="4" placeholder="Anna B.&#10;Ben K."></textarea></label>
+          <button type="button" id="names-add">Hinzufügen</button>
+        </section>
+
+        <section id="student-panel" hidden>
+          <h2>Ausgewählt</h2>
+          <label>Name <input id="st-name" maxlength="40"></label>
+          <p class="label">Aktivität (++ meldet sich oft … −− gar nicht)</p>
+          <div id="st-activity" class="seg" role="group" aria-label="Aktivität"></div>
+          <p class="label">Tags</p>
+          <div id="st-profile"></div>
+          <div class="row">
+            <button type="button" id="st-move">Verschieben</button>
+            <button type="button" id="st-unseat">Vom Platz nehmen</button>
+            <button type="button" id="st-delete" class="danger">Löschen</button>
+          </div>
+        </section>
+
+        <section id="unseated-wrap">
+          <h2>Ohne Platz</h2>
+          <p class="muted">Auf einen Platz ziehen – oder auswählen und „Verschieben“.</p>
+          <ul id="unseated"></ul>
+        </section>
+
+        <section>
+          <h2>Drangekommen</h2>
+          <table id="stats" class="table">
+            <thead><tr><th>Name</th><th>Akt.</th><th><span id="stats-days"></span> Tage</th><th>gesamt</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <dialog id="settings" class="closable" aria-labelledby="settings-title">
+    <div class="dialog-head">
+      <h2 id="settings-title">Einstellungen</h2>
+      <button type="button" id="settings-close" class="icon-only" aria-label="Schließen" title="Schließen (Esc)"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+
+    <section>
+      <h3>Google-Drive-Ordner</h3>
+      <p id="drive-info"></p>
+      <p class="error" id="drive-error"></p>
+      <div class="row">
+        <button type="button" id="drive-pick">Ordner wählen</button>
+        <button type="button" id="drive-sync">Jetzt sichern</button>
+      </div>
+      <h4>Gespeicherte Stände</h4>
+      <ul id="backup-list"></ul>
+    </section>
+
+    <section>
+      <h3>Zufallsauswahl</h3>
+      <p>Gewicht je Aktivität – höher heißt: wird öfter gezogen. Wer schon öfter dran war als die anderen, wird zusätzlich seltener gezogen.</p>
+      <div id="weights" class="row weights"></div>
+      <label>Gezählt werden Ziehungen der letzten … Tage
+        <input id="fair-days" type="number" min="1" max="365"></label>
+      <label class="check"><input type="checkbox" id="anim"> Kurze Animation beim Ziehen</label>
+    </section>
+
+    <section>
+      <h3>Störungen</h3>
+      <label>Kategorien – eine pro Zeile (höchstens 8)
+        <textarea id="categories" rows="5"></textarea></label>
+    </section>
+
+    <section>
+      <h3>Lob</h3>
+      <label>Schnell-Lob im Rechtsklick-Menü – eins pro Zeile (höchstens 8). Eigene Notizen gehen dort über „Eigene Notiz …“.
+        <textarea id="praise-cats" rows="4"></textarea></label>
+    </section>
+
+    <section>
+      <h3>Tags für Schüler</h3>
+      <label>Ein Tag pro Zeile (höchstens 16). „+“ davor = gutes Zeichen, „-“ davor = braucht Aufmerksamkeit.
+        <textarea id="tags-text" rows="7"></textarea></label>
+    </section>
+
+    <section>
+      <h3>Stundenplan</h3>
+      <p>Ab 5 Minuten vor Beginn wählt die App Klasse und Raum von selbst. Umschalten kannst du trotzdem jederzeit.</p>
+      <ul id="timetable" class="timetable"></ul>
+      <button type="button" id="tt-add">Stunde hinzufügen</button>
+    </section>
+
+    <section>
+      <h3>Lautstärke-Ampel</h3>
+      <label>Empfindlichkeit (höher = wird früher gelb und rot)
+        <input id="ampel-sens" type="range" min="1" max="10" step="1"></label>
+      <p class="muted">Das Mikrofon misst nur die Lautstärke. Es wird nichts aufgenommen, gespeichert oder gesendet.</p>
+    </section>
+
+    <section>
+      <h3>Dieses Gerät</h3>
+      <label>Gerätename (steht in Konflikt-Dateien) <input id="device-name" maxlength="30"></label>
+      <label>Darstellung
+        <select id="theme">
+          <option value="auto">wie das System</option>
+          <option value="light">hell</option>
+          <option value="dark">dunkel</option>
+        </select></label>
+    </section>
+
+    <section>
+      <h3>Sicherheit und Datenschutz</h3>
+      <label>Automatisch sperren nach … Minuten ohne Eingabe (0 = nie – nicht empfohlen)
+        <input id="lock-min" type="number" min="0" max="240"></label>
+      <label>Ziehungen, Bewertungen, Störungen, Lob und Fehltage löschen, wenn sie älter sind als … Monate (0 = nie)
+        <input id="keep-months" type="number" min="0" max="60"></label>
+      <p class="muted small">Datenschutz: nur so lange speichern wie nötig, z. B. ein Schuljahr. Importierte WÜs und Tests bleiben. In den Backups im Drive-Ordner stecken gelöschte Einträge noch bis zu 14 Tage.</p>
+      <form id="pw-form">
+        <h4>Passwort ändern</h4>
+        <label>Altes Passwort <input id="pw-old" type="password" required autocomplete="current-password"></label>
+        <label>Neues Passwort (mind. 12 Zeichen, keine bekannten Wörter wie „Passwort“ oder „Schule“) <input id="pw-new1" type="password" required minlength="12" autocomplete="new-password"></label>
+        <label>Neues Passwort wiederholen <input id="pw-new2" type="password" required minlength="12" autocomplete="new-password"></label>
+        <button>Passwort ändern</button>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section>
+      <h3>Export / Import</h3>
+      <p>Verschlüsselte Datei, z. B. für einen USB-Stick.</p>
+      <div class="row">
+        <button type="button" id="export">Exportieren</button>
+        <button type="button" id="import-btn">Importieren …</button>
+        <input type="file" id="import" accept=".enc" hidden>
+      </div>
+    </section>
+  </dialog>
+
+  <dialog id="report" class="wide closable" aria-labelledby="report-title">
+    <div class="dialog-head">
+      <h2 id="report-title">Auswertung – <span id="report-class"></span></h2>
+      <label class="inline">Zeitraum
+        <select id="report-range">
+          <option value="1">Heute</option>
+          <option value="7">Letzte 7 Tage</option>
+          <option value="30" selected>Letzte 30 Tage</option>
+          <option value="90">Letzte 90 Tage</option>
+          <option value="0">Alles</option>
+        </select></label>
+      <button type="button" id="report-close" class="icon-only" aria-label="Schließen" title="Schließen (Esc)"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-focus" aria-controls="panel-focus">Förderung</button>
+      <button type="button" role="tab" id="tab-disr" aria-controls="panel-disr">Störungen</button>
+      <button type="button" role="tab" id="tab-abs" aria-controls="panel-abs">Fehlzeiten</button>
+      <button type="button" role="tab" id="tab-oral" aria-controls="panel-oral">Mündlich</button>
+    </div>
+
+    <section id="panel-focus" role="tabpanel" aria-labelledby="tab-focus">
+      <div class="row">
+        <button type="button" id="xlsx-pick"><svg class="icon"><use href="#i-upload"/></svg>Excel importieren …</button>
+        <button type="button" id="xlsx-again" hidden><svg class="icon"><use href="#i-refresh"/></svg><span></span></button>
+        <input type="file" id="xlsx-input" accept=".xlsx" hidden>
+        <span class="spacer"></span>
+        <span id="focus-sum" class="summary"></span>
+      </div>
+      <p id="focus-info" class="muted"></p>
+      <table id="focus-table" class="table">
+        <thead><tr><th>Name</th><th>WÜ</th><th>Tests</th><th>Mündlich</th><th>Lob</th><th>Störungen</th><th>Hinweise</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="muted small">Fokus: muss nächste WÜ abgeben, WÜ oder Tests unter 50 %, ab 3 Störungen, öfter schwache als gute Antworten oder ein Tag mit „-“. Gut: ab 85 %, öfter gute Antworten, mindestens 2× Lob oder ein Tag mit „+“. Störungen, Antworten und Lob zählen im gewählten Zeitraum.</p>
+    </section>
+
+    <section id="panel-disr" role="tabpanel" aria-labelledby="tab-disr" hidden>
+      <div class="row">
+        <p id="report-empty">Keine Störungen in diesem Zeitraum.</p>
+        <span class="spacer"></span>
+        <button type="button" id="report-csv">Störungen als CSV</button>
+      </div>
+      <div id="report-body" class="report-body">
+        <section>
+          <h3>Pro Schüler</h3>
+          <p class="muted">Namen anklicken für den genauen Verlauf.</p>
+          <table id="report-table" class="table"><thead></thead><tbody></tbody></table>
+          <p id="report-quiet" class="muted"></p>
+        </section>
+        <section>
+          <h3>Wo im Raum?<span id="report-room-name"></span></h3>
+          <p class="muted">Gezählt nach dem Platz, auf dem die Person zum Zeitpunkt saß.</p>
+          <div id="report-room" class="room">
+            <div class="front">Tafel</div>
+            <div id="report-heat" class="grid heat"></div>
+          </div>
+          <p class="legend"><span>wenig</span>
+            <i style="background:#cce3fd"></i><i style="background:#9dc8f7"></i><i style="background:#6aabf1"></i><i style="background:#2370cd"></i><i style="background:#0f4a96"></i>
+            <span>viel (max. <span id="report-max"></span>)</span></p>
+          <p id="report-unseated" class="muted"></p>
+        </section>
+      </div>
+    </section>
+
+    <section id="panel-abs" role="tabpanel" aria-labelledby="tab-abs" hidden>
+      <div class="row">
+        <p class="muted">Tage, an denen jemand in deiner Stunde als fehlend markiert war (Klick auf den Platz).</p>
+        <span class="spacer"></span>
+        <button type="button" id="abs-csv">Fehlzeiten als CSV</button>
+      </div>
+      <table id="abs-table" class="table">
+        <thead><tr><th>Name</th><th>Fehltage</th><th>Wann</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="abs-none" class="muted"></p>
+    </section>
+
+    <section id="panel-oral" role="tabpanel" aria-labelledby="tab-oral" hidden>
+      <p class="muted">Wie oft jemand dran war (gezogen oder gemeldet) und wie die Antworten bewertet wurden.</p>
+      <table id="oral-table" class="table">
+        <thead><tr><th>Name</th><th>Dran</th><th>+</th><th>o</th><th>−</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </dialog>
+
+  <dialog id="xlsx" class="wide" aria-labelledby="xlsx-title">
+    <div class="dialog-head">
+      <h2 id="xlsx-title">Excel importieren: <span id="xlsx-file"></span></h2>
+    </div>
+    <p class="muted">Jedes Tabellenblatt gehört zu einer Klasse. Die Namen werden den Schülern der Klasse zugeordnet; erneutes Importieren ersetzt die WÜs und Tests mit demselben Namen.</p>
+    <ul id="xlsx-list" class="xlsx-list"></ul>
+    <menu>
+      <button type="button" id="xlsx-do" class="primary">Importieren</button>
+      <button type="button" id="xlsx-cancel">Abbrechen</button>
+    </menu>
+  </dialog>
+
+  <dialog id="groups" class="wide closable" aria-labelledby="groups-title">
+    <div class="dialog-head">
+      <h2 id="groups-title">Gruppen</h2>
+      <button type="button" id="groups-close" class="icon-only" aria-label="Schließen" title="Schließen (Esc)"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="row">
+      <label>Gruppengröße <input id="group-size" type="number" min="2" max="8" value="4"></label>
+      <label>Art
+        <select id="group-mode">
+          <option value="random">zufällig</option>
+          <option value="seats">Tischnachbarn</option>
+          <option value="mixed">gemischt nach Aktivität</option>
+        </select></label>
+      <button type="button" id="group-make" class="primary"><svg class="icon"><use href="#i-shuffle"/></svg>Neu mischen</button>
+    </div>
+    <div id="group-list"></div>
+  </dialog>
+
+  <dialog id="timer" class="closable" aria-labelledby="timer-title">
+    <div class="dialog-head">
+      <h2 id="timer-title">Timer für die Arbeitsphase</h2>
+      <button type="button" id="timer-close" class="icon-only" aria-label="Schließen" title="Schließen (Esc)"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="muted">Der Countdown steht groß über dem Sitzplan und im Beamer-Fenster – dort auch, wenn du zwischendurch sperrst.</p>
+    <div id="timer-presets" class="row presets"></div>
+    <form id="timer-form" class="row">
+      <label class="inline">Eigene Zeit <input id="timer-min" type="number" min="1" max="120" value="5"> min</label>
+      <button class="primary">Start</button>
+    </form>
+    <label class="check"><input type="checkbox" id="timer-sound"> Ton am Ende (dreimal kurz)</label>
+  </dialog>
+
+  <dialog id="keys" class="closable" aria-labelledby="keys-title">
+    <div class="dialog-head">
+      <h2 id="keys-title">Tastenkürzel</h2>
+      <button type="button" id="keys-close" class="icon-only" aria-label="Schließen" title="Schließen (Esc)"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <dl class="keys">
+      <dt><kbd>Leertaste</kbd></dt><dd>Schüler ziehen</dd>
+      <dt><kbd>+</kbd> <kbd>o</kbd> <kbd>−</kbd></dt><dd>Antwort bewerten (direkt nach dem Ziehen)</dd>
+      <dt><kbd>⌫</kbd></dt><dd>Letzte Ziehung, Lob oder Störung zurücknehmen</dd>
+      <dt>Klick auf Platz</dt><dd>Fehlt heute / doch da</dd>
+      <dt>Rechtsklick auf Platz</dt><dd>Hat sich gemeldet, Lob oder Störung notieren (Touch: lange drücken)</dd>
+      <dt><kbd>D</kbd></dt><dd>Diskret-Modus: Störungen und Hinweise ausblenden</dd>
+      <dt><kbd>T</kbd></dt><dd>Timer für eine Arbeitsphase</dd>
+      <dt><kbd>P</kbd></dt><dd>Verlaufsplan ein/aus</dd>
+      <dt><kbd>→</kbd> <kbd>←</kbd></dt><dd>Nächste / vorige Phase (auch Presenter-Klicker)</dd>
+      <dt><kbd>F</kbd></dt><dd>Vollbild</dd>
+      <dt><kbd>L</kbd></dt><dd>Sperren</dd>
+      <dt><kbd>?</kbd></dt><dd>Diese Hilfe</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Fenster oder Menü schließen</dd>
+    </dl>
+  </dialog>
+
+  <dialog id="ask" aria-labelledby="ask-title">
+    <form method="dialog">
+      <h2 id="ask-title"></h2>
+      <p id="ask-text"></p>
+      <label id="ask-pw-wrap" hidden>Passwort <input id="ask-pw" type="password" autocomplete="current-password"></label>
+      <label id="ask-input-wrap" hidden><span id="ask-input-label"></span><input id="ask-input" maxlength="40" autocomplete="off"></label>
+      <menu id="ask-buttons"></menu>
+    </form>
+  </dialog>
+</body>
+</html>
