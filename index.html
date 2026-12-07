@@ -218,13 +218,23 @@
     </div>
   </div>
 
-  <dialog id="settings" class="closable" aria-labelledby="settings-title">
+  <dialog id="settings" class="page" aria-labelledby="settings-title">
     <div class="dialog-head">
       <h2 id="settings-title">Einstellungen</h2>
-      <button type="button" id="settings-close" class="icon-only" aria-label="Schließen" title="Schließen (Esc)"><svg class="icon"><use href="#i-x"/></svg></button>
+      <button type="button" id="settings-close" class="primary" title="Zurück zum Sitzplan (Esc)">Fertig</button>
     </div>
+    <div class="settings-body">
+    <nav class="settings-nav" id="settings-nav" aria-label="Bereiche der Einstellungen">
+      <button type="button" data-page="drive">Drive und Backup</button>
+      <button type="button" data-page="timetable">Stundenplan</button>
+      <button type="button" data-page="lesson">Ziehen und Ampel</button>
+      <button type="button" data-page="notes">Störungen, Lob, Tags</button>
+      <button type="button" data-page="security">Sicherheit</button>
+      <button type="button" data-page="device">Dieses Gerät</button>
+    </nav>
+    <div class="settings-panels">
 
-    <section>
+    <section data-page="drive">
       <h3>Google-Drive-Ordner</h3>
       <p id="drive-info"></p>
       <p class="error" id="drive-error"></p>
@@ -236,7 +246,7 @@
       <ul id="backup-list"></ul>
     </section>
 
-    <section>
+    <section data-page="lesson">
       <h3>Zufallsauswahl</h3>
       <p>Gewicht je Aktivität – höher heißt: wird öfter gezogen. Wer schon öfter dran war als die anderen, wird zusätzlich seltener gezogen.</p>
       <div id="weights" class="row weights"></div>
@@ -245,39 +255,39 @@
       <label class="check"><input type="checkbox" id="anim"> Kurze Animation beim Ziehen</label>
     </section>
 
-    <section>
+    <section data-page="notes">
       <h3>Störungen</h3>
       <label>Kategorien – eine pro Zeile (höchstens 8)
         <textarea id="categories" rows="5"></textarea></label>
     </section>
 
-    <section>
+    <section data-page="notes">
       <h3>Lob</h3>
       <label>Schnell-Lob im Rechtsklick-Menü – eins pro Zeile (höchstens 8). Eigene Notizen gehen dort über „Eigene Notiz …“.
         <textarea id="praise-cats" rows="4"></textarea></label>
     </section>
 
-    <section>
+    <section data-page="notes">
       <h3>Tags für Schüler</h3>
       <label>Ein Tag pro Zeile (höchstens 16). „+“ davor = gutes Zeichen, „-“ davor = braucht Aufmerksamkeit.
         <textarea id="tags-text" rows="7"></textarea></label>
     </section>
 
-    <section>
+    <section data-page="timetable">
       <h3>Stundenplan</h3>
-      <p>Ab 5 Minuten vor Beginn wählt die App Klasse und Raum von selbst. Umschalten kannst du trotzdem jederzeit.</p>
-      <ul id="timetable" class="timetable"></ul>
-      <button type="button" id="tt-add">Stunde hinzufügen</button>
+      <p>Ab 5 Minuten vor Beginn wählt die App Klasse und Raum (Sitzplan) von selbst. Umschalten kannst du trotzdem jederzeit.
+        Uhrzeiten werden gespeichert, sobald du die Stunde verlässt.</p>
+      <div id="timetable" class="timetable"></div>
     </section>
 
-    <section>
+    <section data-page="lesson">
       <h3>Lautstärke-Ampel</h3>
       <label>Empfindlichkeit (höher = wird früher gelb und rot)
         <input id="ampel-sens" type="range" min="1" max="10" step="1"></label>
       <p class="muted">Das Mikrofon misst nur die Lautstärke. Es wird nichts aufgenommen, gespeichert oder gesendet.</p>
     </section>
 
-    <section>
+    <section data-page="device">
       <h3>Dieses Gerät</h3>
       <label>Gerätename (steht in Konflikt-Dateien) <input id="device-name" maxlength="30"></label>
       <label>Darstellung
@@ -288,7 +298,7 @@
         </select></label>
     </section>
 
-    <section>
+    <section data-page="security">
       <h3>Sicherheit und Datenschutz</h3>
       <label>Automatisch sperren nach … Minuten ohne Eingabe (0 = nie – nicht empfohlen)
         <input id="lock-min" type="number" min="0" max="240"></label>
@@ -305,7 +315,7 @@
       </form>
     </section>
 
-    <section>
+    <section data-page="drive">
       <h3>Export / Import</h3>
       <p>Verschlüsselte Datei, z. B. für einen USB-Stick.</p>
       <div class="row">
@@ -314,6 +324,8 @@
         <input type="file" id="import" accept=".enc" hidden>
       </div>
     </section>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="report" class="wide closable" aria-labelledby="report-title">

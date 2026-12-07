@@ -13,7 +13,7 @@ import { initWorkTimer } from './worktimer.js';
 import * as G from './grades.js';
 import * as K from './classroom.js';
 import { LEVELS, LABELS, TITLES } from './picker.js';
-import { $, el, download, ask, confirmed, notify, toast, hideToast } from './dom.js';
+import { $, el, download, ask, confirmed, notify, toast, hideToast, promptText } from './dom.js';
 
 const core = new Core(store);
 let driveOk = false;
@@ -201,42 +201,89 @@ function clock() {
 }
 setInterval(clock, 10_000);
 
-const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr'];
-const byTime = (a, b) => a.day - b.day || a.from.localeCompare(b.from);
+const DAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag'];
+const byTime = (a, b) => a.from.localeCompare(b.from);
+const plus45 = (hm) => {
+  const m = Math.min(23 * 60 + 59, Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) + 45);
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
 
-function renderTimetable() {
+// One column per weekday. Times are saved only when the focus leaves a lesson, so typing
+// (also on the number pad) is never cut off and nothing re-sorts while you type.
+function renderTimetable(focus = null) {
+  if (!core.unlocked) return; // e.g. a save that finished after locking
   const { classes, settings } = core.state;
   const opt = (value, textContent, selected) => el('option', { value, textContent, selected });
-  $('#timetable').replaceChildren(...settings.timetable.map((e, i) => {
-    const update = (patch) => act(async () => {
-      await change((s) => { Object.assign(s.settings.timetable[i], patch); s.settings.timetable.sort(byTime); });
-      renderTimetable();
+  // Entries are found by object, not index: the list may change (e.g. a sync) while the page is open.
+  const save = (entry, patch) => act(async () => {
+    await change((s) => { const e = s.settings.timetable.find((x) => x === entry); if (e) Object.assign(e, typeof patch === 'function' ? patch(s) : patch); });
+    renderTimetable();
+  })();
+
+  function lesson(e) {
+    const cls = classes.find((c) => c.id === e.cls);
+    const rooms = cls?.rooms ?? [];
+    const from = el('input', { type: 'time', value: e.from, ariaLabel: 'Beginn', required: true });
+    const to = el('input', { type: 'time', value: e.to, ariaLabel: 'Ende', required: true });
+    const err = el('p', { className: 'error small', role: 'alert' });
+    // The typed times go along with every save, so changing the class doesn't drop them.
+    const times = () => (from.value && to.value && from.value < to.value ? { from: from.value, to: to.value } : {});
+    const card = el('li', { className: 'tt-lesson' },
+      el('div', { className: 'tt-row' }, from, el('span', { textContent: '–' }), to),
+      el('div', { className: 'tt-row' },
+        el('select', { ariaLabel: 'Klasse', onchange: (ev) => save(e, { ...times(), cls: ev.target.value, room: null }) },
+          ...(cls ? [] : [opt('', '– Klasse gelöscht –', true)]),
+          ...classes.map((c) => opt(c.id, c.name, c.id === e.cls))),
+        el('button', { type: 'button', className: 'icon-only', title: 'Stunde entfernen', ariaLabel: 'Stunde entfernen', innerHTML: '<svg class="icon"><use href="#i-x"/></svg>',
+          onclick: act(async () => {
+            await change((s) => { s.settings.timetable = s.settings.timetable.filter((x) => x !== e); });
+            renderTimetable();
+          }) })),
+      el('select', { ariaLabel: 'Raum', disabled: !cls, onchange: act(async (ev) => {
+        if (ev.target.value !== 'new') return save(e, { ...times(), room: ev.target.value || null });
+        const name = (await promptText('Neuer Raum', `Raum für ${cls.name}, z. B. Fachraum 2.13 – startet mit der jetzigen Sitzordnung`) ?? '').replace(/\s+/g, ' ').trim();
+        if (!name) return renderTimetable();
+        save(e, (s) => {
+          const c = s.classes.find((k) => k.id === cls.id);
+          const before = c.roomId;
+          const id = K.addRoom(c, name);
+          K.switchRoom(c, before); // the class stays in its current room until that lesson begins
+          return { ...times(), room: id };
+        });
+      }) },
+      ...(rooms.length > 1 ? [opt('', 'Raum wie zuletzt', !e.room)] : []),
+      ...rooms.map((r) => opt(r.id, r.name, r.id === e.room)),
+      opt('new', '+ Neuer Raum …', false)),
+      err);
+    card.addEventListener('focusout', (ev) => {
+      // Still inside this lesson, or only the window lost focus: the user is not done yet.
+      if (card.contains(ev.relatedTarget) || !document.hasFocus() || !core.unlocked) return;
+      err.textContent = !from.value || !to.value ? 'Bitte Beginn und Ende vollständig eingeben.'
+        : from.value >= to.value ? 'Der Beginn muss vor dem Ende liegen.' : '';
+      card.classList.toggle('invalid', Boolean(err.textContent));
+      if (!err.textContent && (from.value !== e.from || to.value !== e.to)) save(e, times());
     });
-    const rooms = classes.find((c) => c.id === e.cls)?.rooms ?? [];
-    return el('li', { className: 'row' },
-      el('select', { ariaLabel: 'Wochentag', onchange: (ev) => update({ day: Number(ev.target.value) })() },
-        ...DAYS.map((d, j) => opt(j + 1, d, e.day === j + 1))),
-      el('input', { type: 'time', value: e.from, ariaLabel: 'Beginn', required: true, onchange: (ev) => ev.target.value && update({ from: ev.target.value })() }),
-      el('input', { type: 'time', value: e.to, ariaLabel: 'Ende', required: true, onchange: (ev) => ev.target.value && update({ to: ev.target.value })() }),
-      el('select', { ariaLabel: 'Klasse', onchange: (ev) => update({ cls: ev.target.value, room: null })() },
-        ...(classes.some((c) => c.id === e.cls) ? [] : [opt('', '– Klasse gelöscht –', true)]),
-        ...classes.map((c) => opt(c.id, c.name, c.id === e.cls))),
-      rooms.length > 1 ? el('select', { ariaLabel: 'Raum', onchange: (ev) => update({ room: ev.target.value || null })() },
-        opt('', 'Raum wie zuletzt', !e.room), ...rooms.map((r) => opt(r.id, r.name, r.id === e.room))) : '',
-      button('Entfernen', act(async () => {
-        await change((s) => { s.settings.timetable.splice(i, 1); });
-        renderTimetable();
-      })));
+    if (e === focus) requestAnimationFrame(() => from.focus());
+    return card;
+  }
+
+  const today = new Date().getDay();
+  $('#timetable').replaceChildren(...DAYS.map((name, d) => {
+    const day = d + 1;
+    const lessons = settings.timetable.filter((e) => e.day === day).sort(byTime);
+    return el('section', { className: `tt-day${day === today ? ' today' : ''}` },
+      el('h4', { textContent: name }),
+      el('ul', {}, ...lessons.map(lesson)),
+      el('button', { type: 'button', textContent: '+ Stunde', onclick: act(async () => {
+        const cls = seating.current() ?? classes[0];
+        if (!cls) throw new Error('Lege zuerst eine Klasse an.');
+        const last = lessons.at(-1);
+        const entry = { day, from: last?.to ?? '08:00', to: plus45(last?.to ?? '08:00'), cls: last?.cls ?? cls.id, room: null };
+        await change((s) => { s.settings.timetable.push(entry); });
+        renderTimetable(entry);
+      }) }));
   }));
 }
-
-$('#tt-add').onclick = act(async () => {
-  const cls = seating.current();
-  if (!cls) throw new Error('Lege zuerst eine Klasse an.');
-  const day = Math.min(5, Math.max(1, new Date().getDay()));
-  await change((s) => { s.settings.timetable.push({ day, from: '08:00', to: '08:45', cls: cls.id, room: null }); s.settings.timetable.sort(byTime); });
-  renderTimetable();
-});
 
 // ---------- backup / sync ----------
 
@@ -424,7 +471,18 @@ $('#fair-days').onchange = act(async (e) => {
 });
 $('#anim').onchange = act((e) => change((s) => { s.settings.animation = e.target.checked; }));
 
-$('#btn-settings').onclick = $('#sync-status').onclick = act(async () => {
+// A full page with one area at a time; the backup status in the header opens "Drive und Backup".
+let settingsPage = 'drive';
+function showSettingsPage(page) {
+  settingsPage = page;
+  for (const b of document.querySelectorAll('#settings-nav button')) b.setAttribute('aria-current', b.dataset.page === page ? 'page' : 'false');
+  for (const s of document.querySelectorAll('#settings section[data-page]')) s.hidden = s.dataset.page !== page;
+  $('.settings-panels').scrollTop = 0;
+}
+$('#settings-nav').onclick = (e) => { const b = e.target.closest('button'); if (b) showSettingsPage(b.dataset.page); };
+
+$('#btn-settings').onclick = $('#sync-status').onclick = act(async (e) => {
+  showSettingsPage(e.currentTarget.id === 'sync-status' ? 'drive' : settingsPage);
   $('#device-name').value = core.meta.device;
   $('#theme').value = localStorage.getItem('cockpit-theme') || 'auto';
   $('#lock-min').value = core.state.settings.lockAfterMin;
@@ -437,8 +495,22 @@ $('#btn-settings').onclick = $('#sync-status').onclick = act(async () => {
 $('#settings-close').onclick = () => $('#settings').close();
 
 $('#drive-pick').onclick = act(async () => {
-  await core.setFolder(await D.pickFolder());
-  driveOk = true;
+  let root;
+  try {
+    root = await D.pickFolder();
+  } catch (e) {
+    // Chrome rejects with AbortError both on "Abbrechen" and when it refuses the folder or the
+    // "edit files" question is declined, so say what to do instead of staying silent.
+    if (e.name !== 'AbortError') throw e;
+    $('#drive-error').textContent = 'Es wurde kein Ordner verbunden. Wähle einen Unterordner in Google Drive (z. B. „Meine Ablage › Unterrichts-Cockpit“, '
+      + 'nicht das ganze Laufwerk) und beantworte danach Chromes Frage, ob die Website Dateien bearbeiten darf, mit „Bearbeiten“/„Zulassen“.';
+    return;
+  }
+  await core.setFolder(root);
+  driveOk = await D.permission(root).catch(() => false);
+  syncError = '';
+  status();
+  await renderDrive(); // shows "Verbunden" at once; the first backup may take a moment
   await runSync();
   await renderDrive();
   lesson.refresh();
