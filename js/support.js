@@ -2,7 +2,6 @@
 // tags and the accommodation (Nachteilsausgleich), those who need attention first.
 // Also the Excel import and the editor for tags and accommodation (used in edit mode too).
 import * as G from './grades.js';
-import { sameClass } from './plans.js';
 import { localDate } from './core.js';
 import { RULES, byName } from './classroom.js';
 import { $, el, toast, notify, confirmed } from './dom.js';
@@ -129,8 +128,7 @@ export function initSupport({ core, change, imported, subject = () => '' }) {
     const sheets = (await G.readXlsx(await file.arrayBuffer())).map((x) => G.parseSheet(x, info))
       .filter((s) => s?.students.length && (s.items.length || s.grades));
     if (!sheets.length) throw new Error('In der Datei steht keine Tabelle mit einer Spalte „Name“ und Punkten.');
-    // A class named in the sheet (or file); else the class whose report is open.
-    const guess = (sheet) => core.state.classes.find((c) => sameClass(c.name, sheet.cls))?.id ?? classId ?? '';
+    const guess = (sheet) => G.guessClass(core.state.classes, sheet, cls() ?? null)?.id ?? '';
     pending = sheets.map((sheet) => ({ sheet, classId: guess(sheet), add: false, file: file.name }));
     for (const p of pending) p.subject = guessSubject(p);
     $('#xlsx-file').textContent = file.name;

@@ -582,6 +582,20 @@ await test('excel: names find their students', () => {
   assert(m('Kraus, Ben') === 'Ben' && m('Kraus, Lea-Marie') === 'Lea-Marie Kraus', 'first name only, full name');
   assert(m('Xu, Anna') === null && m('Schulz, Tom') === null && m('Ann, Belle') === null, 'no guessing');
   assert(G.shortName('Bauer, Anna') === 'Anna B.' && G.shortName('Anna') === 'Anna', 'short form');
+  const st2 = ['Karl Meier', 'Paula K.', 'Müller Lena', 'Kim Weber', 'Kai Weber'].map((name, i) => ({ id: i, name }));
+  const m2 = (n) => G.matchStudent(n, st2)?.name ?? null;
+  assert(m2('Meier, K') === 'Karl Meier' && m2('Paula, K ') === 'Paula K.' && m2('Müller, Lena') === 'Müller Lena', 'initials and both orders');
+  assert(m2('Weber, K') === null && m2('Weber, Kim') === 'Kim Weber', 'two who fit: only word for word');
+});
+
+await test('excel: a sheet for "Klasse 8" goes to the class its names fit', () => {
+  const sheet = { cls: '8', students: [{ name: 'Bauer, Anna' }, { name: 'Kraus, Ben' }, { name: 'Neu, Nina' }] };
+  const [a, e, f] = ['8a', '8e', '8f'].map((n) => K.newClass(n));
+  K.addStudents(a, ['Anna B.']);
+  K.addStudents(e, ['Anna Bauer', 'Ben Kraus']);
+  assert(G.guessClass([a, e, f], sheet, f) === e && G.guessClass([a, e, f], sheet) === e, 'most names fit, whichever class is open');
+  assert(G.guessClass([a, f], { ...sheet, students: [{ name: 'Xu, Li' }] }, f) === f && G.guessClass([a, f], { ...sheet, students: [] }) === null, 'none fit: the open class or none');
+  assert(G.guessClass([a, e, f], { ...sheet, cls: '8a' }) === a, 'a class the sheet names comes first');
 });
 
 await test('excel: import into a class, again, and with new students', async () => {

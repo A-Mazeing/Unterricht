@@ -1,6 +1,6 @@
 // Results of weekly exercises ("WÜ") and tests from Excel, and what they say about each student,
 // without any UI. An .xlsx file is a ZIP archive of XML files like a .docx, so no library is needed.
-import { unzip } from './plans.js';
+import { unzip, sameClass } from './plans.js';
 import { addStudents, lessonSubject } from './classroom.js';
 
 const M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -199,19 +199,22 @@ function split(name) {
   return [words[0], words.slice(1).join(' ')];
 }
 
-// The app's student a name from Excel belongs to. The app may keep just "Vorname N." or the
-// first name; it counts only if exactly one student fits.
+// "k meier" fits "karl meier" and the other way round: the same words, or a single letter for one.
+const initials = (a, b) => {
+  const [x, y] = [a.split(' '), b.split(' ')];
+  return x.length === y.length && x.every((w, i) => w === y[i] || ((w.length === 1 || y[i].length === 1) && w[0] === y[i][0]));
+};
+// The app's student a name from Excel belongs to. The app may keep just "Vorname N." or the first
+// name, a list may say "Nachname, Vorname", "Vorname, N." or "Meier, K"; both orders are tried.
+// It counts only if exactly one student fits (or, among several, exactly one fits word for word).
 export function matchStudent(name, students) {
   const [first, last] = split(name).map(norm);
-  const full = `${first} ${last}`.trim();
-  const fits = (s) => {
-    const n = norm(s.name);
-    if (n === norm(name) || n === full) return true;
-    // "anna b" fits "anna bauer", "anna" fits "anna bauer", but "anna" does not fit "annabelle x"
-    return full.startsWith(n) && (full[n.length] === ' ' || / \S$/.test(n));
-  };
-  const hits = students.filter(fits);
-  return hits.length === 1 ? hits[0] : null;
+  const forms = [`${first} ${last}`.trim(), `${last} ${first}`.trim()];
+  // "anna b" fits "anna bauer", "anna" fits "anna bauer", but "anna" does not fit "annabelle x"
+  const fits = (n, full) => n === full || (full.startsWith(n) && (full[n.length] === ' ' || / \S$/.test(n))) || initials(n, full);
+  const hits = students.filter((s) => forms.some((f) => fits(norm(s.name), f)));
+  const exact = hits.filter((s) => forms.includes(norm(s.name)));
+  return hits.length === 1 ? hits[0] : exact.length === 1 ? exact[0] : null;
 }
 
 // "Bauer, Anna" → "Anna B.", the short form the app suggests for names.
@@ -225,6 +228,15 @@ export function matchRows(cls, sheet) {
   const hits = sheet.students.map((r) => matchStudent(r.name, cls.students));
   const twice = new Set(hits.filter((h, i) => h && hits.indexOf(h) !== i));
   return sheet.students.map((r, i) => ({ ...r, student: twice.has(hits[i]) ? null : hits[i] }));
+}
+
+// The class a sheet belongs to: the one it names; else the one most of its names fit, the open
+// class on a tie (a title like "Klasse 8" names none); null if nothing fits and none is open.
+export function guessClass(classes, sheet, open = null) {
+  const named = classes.find((c) => sameClass(c.name, sheet.cls));
+  if (named) return named;
+  const fit = (c) => matchRows(c, sheet).filter((r) => r.student).length;
+  return classes.reduce((best, c) => { const n = fit(c); return n > best.n ? { c, n } : best; }, { c: open, n: open ? fit(open) : 0 }).c;
 }
 
 // Stores the results of a sheet in a class, in a subject. The sheet is the source: a result with the
