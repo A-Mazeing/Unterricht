@@ -8,6 +8,7 @@ const FILES = [
   'js/seating.js', 'js/classroom.js', 'js/picker.js', 'js/report.js', 'js/dom.js',
   'js/plans.js', 'js/lesson.js', 'js/groups.js', 'js/ampel.js', 'js/beamer.js', 'beamer.html',
   'js/grades.js', 'js/support.js', 'js/worktimer.js', 'js/theme.js', 'js/beamer-page.js', 'js/planner.js',
+  'js/review.js', 'js/gradebook.js',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

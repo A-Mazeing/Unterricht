@@ -9,6 +9,7 @@ import * as A from './ampel.js';
 import * as G from './grades.js';
 import * as W from './worktimer.js';
 import * as PL from './planner.js';
+import * as R from './review.js';
 
 const out = [];
 let failed = 0;
@@ -339,6 +340,9 @@ await test('migrate: data from an older version gets the new fields', () => {
   assert(one.subjects.join() === 'Physik' && !('subject' in one), 'the one subject of the version before becomes a list');
   assert(c.students[0].rules.length === 0 && c.students[0].observed.length === 0, 'accommodation rules, observations');
   assert(s.settings.observe === 3 && s.settings.noPlans.length === 0 && s.settings.dismissed.length === 0, 'observation count, plan subjects, notices');
+  assert(c.reviews.length === 0 && c.students[0].perceived.length === 0, 'lesson reviews, perceptions');
+  assert(c.students[0].bonus.length === 0 && s.settings.gradeWeights.ka === 2, 'bonus points, grade weights');
+  assert(migrate({ classes: [], settings: { gradeWeights: { lk: 3 } } }).settings.gradeWeights.ka === 2, 'new kinds get their weight');
   const old = migrate({ classes: [{ id: 'k', name: '7b', absent: { date: '2026-12-01', ids: ['x'] }, students: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }], settings: {} });
   const [x, y] = old.classes[0].students;
   assert(x.absences.join() === '2026-12-01' && !y.absences.length && !('absent' in old.classes[0]), 'old absence of the day kept per student');
@@ -759,25 +763,117 @@ await test('picker: weak latest grade a bit more often; "not at random" never', 
   assert(G.latestGrade(results, 'a') === 4.3 && G.latestGrade(results, 'b') === 1 && G.latestGrade(results, 'c') === null, 'latest by date');
 });
 
-await test('excel: grade list with Summe, % and Note', async () => {
+await test('excel: a test sheet with Summe, % and Note is one result', async () => {
   const sheet = G.parseSheet((await G.readXlsx(await xlsx([['8a-Phy', [
     ['B1', 'Name'], ['C1', 'A1'], ['D1', 'A2'], ['E1', 'Summe'], ['F1', '%'], ['G1', 'Note'],
     ['B2', 'Max. Punkte'], ['C2', 10], ['D2', 10], ['E2', 20],
     ['B3', 'Bauer, Anna'], ['C3', 5], ['D3', 3], ['E3', 8], ['F3', 0.4], ['G3', '4-'],
     ['B4', 'Kraus, Ben'], ['C4', 9], ['D4', 10], ['E4', 19], ['F4', 0.95], ['G4', 1],
     ['B5', 'Neu, Clara'], ['C5', 7], ['G5', 'krank'],
-  ]]])))[0]);
-  assert(sheet.items.map((i) => i.title).join() === 'A1,A2' && !sheet.skipped.length, 'Summe, % and Note are no results');
-  assert(sheet.grades && sheet.students.map((x) => x.grade).join() === '4,1,', 'grades read, text is no grade');
+  ]]])))[0], { name: 'Test_Brüche.xlsx', modified: '2026-11-20' });
+  assert(sheet.whole && sheet.kind === 'test' && sheet.items.length === 1 && sheet.items[0].max === 20 && sheet.items[0].date === '2026-11-20', 'one test, maximum from Summe, date of the file');
+  assert(sheet.students.map((x) => `${x.values[0]}/${x.grade}`).join() === '8/4,19/1,7/null', 'sum (or the tasks added up), grade; text is no grade');
   const cls = K.newClass('8a');
   K.addStudents(cls, ['Anna B.', 'Ben K.']);
-  const [a, b] = cls.students;
+  const [a] = cls.students;
   G.importSheet(cls, sheet);
-  assert(G.latestGrade(cls.results, a.id) === 4 && G.latestGrade(cls.results, b.id) === 1, 'stored per student');
   G.importSheet(cls, sheet);
-  assert(cls.results.filter((r) => r.kind === 'note').length === 1, 'importing again replaces the grades');
+  assert(cls.results.length === 1 && cls.results[0].grades[a.id] === 4 && !cls.results.some((r) => r.kind === 'note'), 'importing again replaces it; the grades stay with the test');
   const prof = G.profile(cls, a, { since: 0, tags: [] });
-  assert(prof.status === 'focus' && prof.focus.includes('Note 4'), 'grade 4 counts as focus');
+  assert(prof.status === 'focus' && prof.focus.includes('Note 4'), 'standing at 4 counts as focus');
+});
+
+await test('excel: LK template with tasks, ZP column and statistics below', async () => {
+  const buf = await xlsx([['Punkte', [
+    ['A1', 'Leistungskontrolle Klasse 08b – Druck (14.11.2026)'],
+    ['A4', 'Nr.'], ['B4', 'Name, Vorname'], ['C4', 'Aufgabe 1 Richtig/falsch'], ['E4', 'Aufgabe 2'], ['F4', 'Summe (BE)'], ['G4', 'Prozent'], ['H4', 'Note'],
+    ['C5', 'a'], ['D5', 'b'],
+    ['B6', 'Maximale Punkte (BE) →'], ['C6', 2], ['D6', 3], ['E6', 5], ['F6', 10], ['I6', 'ZP'],
+    ['A7', 1], ['B7', 'Bauer, Anna'], ['C7', 2], ['D7', 1], ['E7', 1], ['F7', 4], ['G7', 0.4], ['H7', 5], ['I7', 1],
+    ['A8', 2], ['B8', 'Kraus, Ben'], ['C8', 2], ['D8', 3], ['E8', 5], ['F8', 10], ['G8', 1], ['H8', 1],
+    ['A9', 3],
+    ['B11', 'Anzahl bewertet'], ['C11', 2], ['B12', 'Notendurchschnitt'], ['C12', 3], ['B13', 'Note 1'], ['C13', 1],
+  ]], ['Notenschlüssel', [['A1', 'Notenschlüssel (anpassbar)'], ['B4', 'ab Prozent']]]]);
+  const [lk, key] = (await G.readXlsx(buf)).map((x) => G.parseSheet(x, { name: 'Punkte_Leistungskontrolle.xlsx', modified: '2026-12-01' }));
+  assert(key === null, 'the grading key is no table');
+  assert(lk.kind === 'lk' && lk.cls === '8b' && lk.items[0].title === 'Leistungskontrolle – Druck' && lk.items[0].date === '2026-11-14' && lk.items[0].max === 10, 'kind, class, title and date from the heading');
+  assert(lk.students.map((x) => `${x.values[0]}/${x.grade}/${x.zp}`).join() === '4/5/1,10/1/0', 'students only; statistics rows left out');
+  assert(G.parseSheet({ name: 'Punkte', rows: [[], [], [], [null, 'Name, Vorname', 'Aufgabe 1', 'Summe']] }, { name: 'Leistungskontrolle_Kl8a.xlsx', modified: '2026-12-01' }).cls === '8a', 'class from the file name');
+  const cls = K.newClass('8b');
+  K.addStudents(cls, ['Anna B.', 'Ben K.']);
+  const [a, b] = cls.students;
+  G.importSheet(cls, lk);
+  const [ra, rb] = [a, b].map((x) => G.standing(cls, x).items[0]);
+  assert(ra.zp === 1 && ra.grade === 4 && rb.grade === 1, 'the ZP raise 4 to 5 of 10 points: grade 4 instead of 5; without ZP the grade from Excel');
+});
+
+await test('excel: bonus points (Zusatzpunkte) by week, used in a test', async () => {
+  const rows = [['A1', 'Zusatzpunkte'], ['A2', 'Nr.'], ['B2', 'Name, Vorname'], ['B3', 'Woche'], ['C3', 46339], ['D3', 46353], ['E3', 46360],
+    ['A4', 1], ['B4', 'Bauer, Anna'], ['C4', 1], ['E4', 1], ['A5', 2], ['B5', 'Kraus, Ben'], ['D5', 0.5]];
+  const sheet = G.parseSheet((await G.readXlsx(await xlsx([['Tabellenblatt1', rows]])))[0], { name: 'Punkte_LK.xlsx', modified: '2026-12-01' });
+  assert(sheet.kind === 'zp' && sheet.items.map((i) => i.title).join() === 'Woche ab 13.11.,Woche ab 27.11.,Woche ab 04.12.', 'one column per week');
+  const cls = K.newClass('8e');
+  K.addStudents(cls, ['Anna B.', 'Ben K.']);
+  const [a, b] = cls.students;
+  a.bonus.push({ date: '2026-12-02', pts: 1, reason: 'Vortrag' });
+  G.importSheet(cls, sheet);
+  G.importSheet(cls, sheet);
+  assert(a.bonus.length === 3 && b.bonus.length === 1 && b.bonus[0].pts === 0.5 && b.bonus[0].reason === 'Woche ab 27.11.', 'imported once; the one added in the app stays');
+  cls.results.push({ kind: 'lk', title: 'LK 1', date: '2026-12-03', max: 10, points: { [a.id]: 4 }, zp: { [a.id]: 2 } });
+  const bo = G.bonus(cls, a);
+  assert(bo.got === 3 && bo.used === 2 && bo.open === 1, 'collected, used, open');
+});
+
+await test('grades: weighted standing, WÜ grade, bonus points', () => {
+  assert([1, 0.93, 0.92, 0.8, 0.6, 0.45, 0.44, 0.25, 0.1].map(G.gradeFor).join('') === '112234556', 'grading key of the templates');
+  const cls = K.newClass('8a');
+  K.addStudents(cls, ['Anna B.']);
+  const [a] = cls.students;
+  cls.results = [
+    { kind: 'lk', title: 'LK 1', date: '2026-10-01', max: 20, points: { [a.id]: 9 }, grades: { [a.id]: 4 } },
+    { kind: 'ka', title: 'KA 1', date: '2026-11-01', max: 40, points: { [a.id]: 32 } },
+    { kind: 'wue', title: 'WÜ 1', max: 10, points: { [a.id]: 5 } }, { kind: 'wue', title: 'WÜ 2', max: 10, points: { [a.id]: 7 } },
+    { kind: 'note', title: 'Mündlich', date: '2026-11-15', points: { [a.id]: 1 } },
+  ];
+  const w = { ...G.DEFAULT_WEIGHTS };
+  const st = G.standing(cls, a, w);
+  assert(st.items.map((it) => `${it.kind}:${it.grade}`).join() === 'lk:4,ka:2,note:1,wue:3', 'every grade by date: from Excel, by the key (80 %), grade column, WÜ grade (60 %) last');
+  assert(Math.abs(st.avg - 12 / 5) < 1e-9, 'the Klassenarbeit counts twice');
+  w.note = 0;
+  assert(Math.abs(G.standing(cls, a, w).avg - 11 / 4) < 1e-9, 'weight 0 leaves it out');
+  cls.results[0].zp = { [a.id]: 3 };
+  assert(G.standing(cls, a).items[0].grade === 3, '9 + 3 ZP of 20 = 60 %: grade 3');
+  assert(G.standing(K.newClass('x'), { id: 'n' }).avg === null, 'no grades: no standing');
+});
+
+await test('rooms: a whole seat plan moves into another room', () => {
+  const cls = { ...K.newClass('7b'), rows: 2, cols: 3 };
+  K.addStudents(cls, ['A', 'B']);
+  const [a, b] = cls.students;
+  const lab = K.addRoom(cls, 'Fachraum');
+  cls.rows = 5;
+  a.seat = [4, 4]; // the lab has its own plan
+  K.switchRoom(cls, 'main');
+  a.seat = [1, 2];
+  b.seat = [0, 0];
+  cls.blocked = ['1,0'];
+  K.copyRoom(cls, lab);
+  assert(cls.roomId === lab && cls.rows === 2 && cls.cols === 3 && a.seat.join() === '1,2' && b.seat.join() === '0,0' && cls.blocked.join() === '1,0', 'the lab now has the plan of the classroom');
+  K.switchRoom(cls, 'main');
+  assert(a.seat.join() === '1,2' && cls.rows === 2 && cls.rooms.length === 2, 'the classroom keeps its plan');
+});
+
+await test('students move with their grades, bonus points and the ZP used', () => {
+  const a = K.newClass('8a');
+  const b = K.newClass('8b');
+  K.addStudents(a, ['Anna B.']);
+  const [x] = a.students;
+  x.bonus.push({ date: '2026-12-01', pts: 1, reason: 'Vortrag' });
+  a.results = [{ kind: 'lk', title: 'LK 1', date: '2026-12-01', max: 10, points: { [x.id]: 5 }, grades: { [x.id]: 4 }, zp: { [x.id]: 1 } }];
+  K.moveToClass(a, b, x.id);
+  const [r] = b.results;
+  assert(r.points[x.id] === 5 && r.grades[x.id] === 4 && r.zp[x.id] === 1 && x.bonus.length === 1, 'all along');
+  assert(!(x.id in a.results[0].grades) && !(x.id in a.results[0].zp), 'gone from the old class');
 });
 
 await test('observation: longest not watched first, focus preferred, absent never', () => {
@@ -874,6 +970,60 @@ await test('students move to another class with all their data', () => {
   assert(!(anna.id in a.rooms[0].seats) && a.observe.ids.join() === ben.id && !a.observe.done.length, 'old rooms and observation list cleaned');
   K.moveToClass(b, a, anna.id);
   assert(a.students.length === 2 && anna.seat?.join() === '0,0', 'and back');
+});
+
+await test('after the lesson: double lessons, who was called on, the next lesson', () => {
+  const cls = K.newClass('10a', ['Mathematik', 'Physik']);
+  const tt = [
+    { day: 1, from: '08:00', to: '08:45', cls: cls.id, subject: 'Physik' }, { day: 1, from: '08:50', to: '09:35', cls: cls.id, subject: 'Physik' },
+    { day: 1, from: '09:55', to: '10:40', cls: cls.id, subject: 'Mathematik' }, { day: 1, from: '11:00', to: '11:45', cls: cls.id, subject: 'Mathematik' },
+    { day: 3, from: '10:00', to: '10:45', cls: cls.id, subject: 'Physik' },
+  ];
+  const [ph, ma1, ma2, more] = K.blocks(tt, 1, [cls]);
+  assert(ph.from === '08:00' && ph.to === '09:35' && ph.subject === 'Physik', 'a double lesson is one block');
+  assert(ma1.from === '09:55' && ma2.from === '11:00' && !more, 'other subject apart; 20 minutes between: two lessons');
+  const mon = new Date(2026, 11, 7, 9, 40);
+  assert(R.nextLesson(tt, cls, 'Mathematik', mon) === '2026-12-07T09:55' && R.nextLesson(tt, cls, 'Physik', mon) === '2026-12-09T10:00', 'later today, on Wednesday');
+  assert(R.nextLesson(tt, cls, 'Mathematik', new Date(2026, 11, 7, 12, 0)) === '2026-12-14T09:55' && R.nextLesson(tt, cls, 'Deutsch', mon) === '', 'a week later; none');
+
+  K.addStudents(cls, ['Anna B.', 'Ben K.', 'Cem D.']);
+  const [a, b, c] = cls.students;
+  a.picks = [50, 100, 150, 300];
+  a.ratings = [{ ts: 100, v: 1 }, { ts: 150, v: -1 }, { ts: 300, v: 1 }];
+  b.praise = [{ ts: 120 }];
+  c.absences = ['2026-12-07'];
+  const [ra, rb, rc] = R.lessonStats(cls, 100, 300, '2026-12-07');
+  assert(ra.picks === 2 && ra.ratings.join() === '1,-1', 'only what happened in the lesson');
+  assert(rb.picks === 0 && rb.praise === 1 && !rb.absent && rc.absent, 'praise, absent');
+});
+
+await test('after the lesson: seen twice otherwise changes the tag', () => {
+  const tags = [{ name: 'fleißig', tone: 1 }, { name: 'unaufmerksam', tone: -1 }];
+  assert(K.attentionTag(tags) === 'unaufmerksam' && K.attentionTag([{ name: 'aufmerksam', tone: 1 }]) === null, 'the negative attention tag');
+  const tag = 'unaufmerksam';
+  const cls = K.newClass('7b');
+  K.addStudents(cls, ['Anna B.', 'Ben K.', 'Cem D.', 'Dana E.']);
+  const [a, b, c, d] = cls.students;
+  a.tags = [tag];
+  assert(K.perceive(a, 1, 1, tag) === null && a.tags.length === 1, 'once is not enough');
+  assert(K.perceive(a, 1, 2, tag) === 'removed' && !a.tags.length, 'twice attentive removes it');
+  K.perceive(b, -1, 1, tag);
+  K.perceive(b, 0, 2, tag);
+  assert(K.perceive(b, -1, 3, tag) === null && !b.tags.length, '"wie immer" breaks the row');
+  assert(K.perceive(b, -1, 4, tag) === 'added' && b.tags.join() === tag, 'twice inattentive sets it');
+  assert(K.perceive(b, -1, 5, tag) === null && b.tags.length === 1, 'not twice');
+  assert(K.perceive(c, 1, 1, null) === null && c.perceived.length === 1, 'without such a tag only noted');
+
+  cls.observe = { day: '2026-12-07', ids: [d.id, a.id], done: [], hidden: false };
+  a.absences = ['2026-12-07'];
+  assert(K.toAsk(cls, tag, '2026-12-07').map((s) => s.name).join() === 'Ben K.,Dana E.', 'tagged first, then observed; absent never');
+  c.perceived.push({ ts: 6, v: -1 });
+  assert(K.toAsk(cls, tag, '2026-12-08').map((s) => s.name).join() === 'Ben K.,Cem D.', 'last seen inattentive; the observation list only on its day');
+
+  cls.reviews = [{ day: '2025-11-30', from: '08:00' }, { day: '2025-12-02', from: '08:00' }];
+  b.perceived.push({ ts: 50, v: 1 });
+  K.prune(cls, 10, '2025-12-01');
+  assert(cls.reviews.length === 1 && b.perceived.length === 1 && !c.perceived.length, 'old reviews and perceptions go with the rest');
 });
 
 await test('drive: subfolders for plans and slides', async () => {

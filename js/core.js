@@ -1,6 +1,7 @@
 // App data, encryption at rest and the Drive backup/sync logic, without any UI.
 import * as C from './crypto.js';
 import * as D from './drive.js';
+import { DEFAULT_WEIGHTS } from './grades.js';
 
 export const MIN_PASSWORD = 12;
 export const emptyState = () => ({
@@ -10,6 +11,7 @@ export const emptyState = () => ({
     lockAfterMin: 15,
     keepMonths: 12, // dated entries older than this are deleted (0 = keep everything)
     weights: { 2: 1, 1: 1.5, 0: 2, '-1': 3, '-2': 4 }, // base weight per activity level
+    gradeWeights: DEFAULT_WEIGHTS, // weight of each kind of grade in the standing (grades.js KINDS)
     fairnessDays: 30,
     animation: true,
     view: 'teacher', // 'teacher': board at the bottom; 'student': board at the top
@@ -32,7 +34,7 @@ export const emptyState = () => ({
 // Fills in fields added by later versions, so older data and backups keep working.
 export function migrate(s) {
   const d = emptyState().settings;
-  s.settings = { ...d, ...s.settings, weights: { ...d.weights, ...s.settings?.weights } };
+  s.settings = { ...d, ...s.settings, weights: { ...d.weights, ...s.settings?.weights }, gradeWeights: { ...d.gradeWeights, ...s.settings?.gradeWeights } };
   s.reminders ??= [];
   for (const c of s.classes) {
     c.subjects ??= c.subject ? [c.subject] : []; // Fächer; one text field in the version before
@@ -45,6 +47,7 @@ export function migrate(s) {
     c.roomId ??= 'main';
     c.rooms ??= [{ id: 'main', name: 'Klassenraum' }];
     c.results ??= []; // imported WÜs, tests and grades
+    c.reviews ??= []; // after the lesson: { day, from, to, subject, text, at }
     for (const st of c.students) {
       st.activity ??= 0;
       st.seat ??= null;
@@ -55,8 +58,10 @@ export function migrate(s) {
       st.nta ??= ''; // Nachteilsausgleich: shown to the teacher when the student is called on
       st.rules ??= []; // accommodation rules, see classroom.js RULES
       st.observed ??= []; // when the student was in the observation assignment
+      st.perceived ??= []; // after the lesson: { ts, v } with v 1 attentive, 0 as usual, -1 inattentive
       st.praise ??= [];
       st.absences ??= [];
+      st.bonus ??= []; // Zusatzpunkte collected: { date, pts, reason, src } (src: Excel file and sheet, none if added in the app)
       for (const d of st.disruptions) d.room ??= c.roomId;
     }
     // Older versions kept only today's absences, in cls.absent.

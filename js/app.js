@@ -9,8 +9,10 @@ import { initGroups } from './groups.js';
 import { initAmpel, WORDS } from './ampel.js';
 import { initBeamer } from './beamer.js';
 import { initSupport } from './support.js';
+import { initGradebook } from './gradebook.js';
 import { initWorkTimer } from './worktimer.js';
 import { initPlanner } from './planner.js';
+import { initReview } from './review.js';
 import * as G from './grades.js';
 import * as K from './classroom.js';
 import { LEVELS, LABELS, TITLES } from './picker.js';
@@ -146,13 +148,15 @@ async function change(fn) {
   planner.update();
 }
 
-const support = initSupport({ core, change });
-const report = initReport({ core, change, support });
+const support = initSupport({ core, change, imported: () => report.refresh() });
+const gradebook = initGradebook({ core, change });
+const report = initReport({ core, change, support, gradebook });
 const seating = initSeating({ core, change, openReport: report.open });
 const render = () => seating.render();
 const lesson = initLesson({ core, currentClass: () => seating.current(), driveReady: () => driveOk });
 const groups = initGroups({ currentClass: () => seating.current() });
 const planner = initPlanner({ core, change, driveReady: () => driveOk, plansChanged: () => lesson.refresh() });
+const review = initReview({ core, change, planner, currentClass: () => seating.current() });
 
 const ampel = initAmpel({
   sensitivity: () => core.state?.settings.ampel ?? 5,
@@ -373,6 +377,7 @@ async function lock() {
   report.clear();
   lesson.clear();
   planner.clear();
+  review.clear();
   groups.clear();
   if (ampel.on) ampel.stop(); // the microphone is never left on while locked
   await showGate();

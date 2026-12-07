@@ -14,9 +14,9 @@ const dayDe = (d) => `${d.slice(8)}.${d.slice(5, 7)}.${d.slice(2, 4)}`;
 const csvOk = () => confirmed('CSV-Datei ist nicht verschlüsselt', 'Speichere sie nur auf deinem eigenen Gerät und lösche sie nach Gebrauch.', 'Herunterladen');
 const csvName = (kind, c) => `${kind}-${c.name.replace(/[^\p{L}\p{N}_-]+/gu, '_')}-${localDate()}.csv`;
 
-const TABS = ['focus', 'disr', 'abs', 'oral'];
+const TABS = ['focus', 'grades', 'disr', 'abs', 'oral'];
 
-export function initReport({ core, change, support }) {
+export function initReport({ core, change, support, gradebook }) {
   let classId = null;
   let tab = 'focus';
   const expanded = new Set(); // students whose history is shown
@@ -44,6 +44,7 @@ export function initReport({ core, change, support }) {
     renderOral(c);
     renderAbsences(c);
     support.render(c.id, since());
+    gradebook.render(c.id);
     for (const t of TABS) {
       $(`#tab-${t}`).setAttribute('aria-selected', t === tab);
       $(`#panel-${t}`).hidden = t !== tab;
@@ -188,6 +189,9 @@ export function initReport({ core, change, support }) {
       for (const id of ['#report-table thead', '#report-table tbody', '#report-heat', '#oral-table tbody', '#abs-table tbody']) $(id).replaceChildren();
       $('#report-class').textContent = '';
       support.clear();
+      gradebook.clear();
     },
+    // After an Excel import: both tabs with results show the new data.
+    refresh() { if ($('#report').open) render(); },
   };
 }

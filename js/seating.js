@@ -6,7 +6,7 @@ import * as K from './classroom.js';
 import { pick, recentPicks, LEVELS, LABELS, TITLES } from './picker.js';
 import { $, el, toast, ask, confirmed, promptText } from './dom.js';
 import { profileEditor } from './support.js';
-import { profile, latestGrade, WEAK_GRADE, GRADE_BOOST } from './grades.js';
+import { profile, standing, WEAK_GRADE, GRADE_BOOST } from './grades.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clean = (t) => String(t).replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -194,6 +194,9 @@ export function initSeating({ core, change, openReport }) {
     $('#grid-sideways').checked = cls.sideways;
     $('#room-info').textContent = `Sitzplan für: ${roomName(cls)}${cls.rooms.length > 1 ? ' (oben umschalten)' : ''}`;
     $('#room-delete').disabled = cls.rooms.length < 2;
+    $('#room-copy').hidden = cls.rooms.length < 2;
+    $('#room-copy').replaceChildren(el('option', { value: '', textContent: 'Sitzplan übertragen nach …' }),
+      ...cls.rooms.filter((r) => r.id !== cls.roomId).map((r) => el('option', { value: r.id, textContent: r.name })));
 
     const s = cls.students.find((x) => x.id === selectedId);
     $('#student-panel').hidden = !s;
@@ -294,6 +297,13 @@ export function initSeating({ core, change, openReport }) {
     const name = clean(await promptText('Neuer Raum', 'Name des Raums, z. B. Fachraum 2.13') ?? '');
     if (name) changeClass((c) => K.addRoom(c, name));
   };
+  $('#room-copy').onchange = async (e) => {
+    const target = current()?.rooms.find((r) => r.id === e.target.value);
+    e.target.value = '';
+    if (!target || !await confirmed(`Sitzplan nach „${target.name}“ übertragen?`,
+      `Größe, Felder ohne Sitzplatz und die Plätze aller Schüler aus „${roomName(current())}“ kommen mit; die bisherige Sitzordnung in „${target.name}“ wird ersetzt.`, 'Übertragen')) return;
+    changeClass((c) => K.copyRoom(c, target.id));
+  };
   $('#room-rename').onclick = async () => {
     const name = clean(await promptText('Raum umbenennen', 'Neuer Name', roomName(current())) ?? '');
     if (name) changeClass((c) => { c.rooms.find((r) => r.id === c.roomId).name = name; });
@@ -314,7 +324,7 @@ export function initSeating({ core, change, openReport }) {
     const ruled = (r) => cls.students.filter((s) => s.seat && s.rules.includes(r)).length;
     const from = Date.now() - 30 * 864e5;
     const trouble = new Map(cls.students.map((s) => [s.id, Math.min(3, s.disruptions.filter((d) => d.ts >= from).length)]));
-    const front = new Set(cls.students.filter((s) => profile(cls, s, { since: from, tags: settings().tags }).status === 'focus').map((s) => s.id));
+    const front = new Set(cls.students.filter((s) => profile(cls, s, { since: from, tags: settings().tags, weights: settings().gradeWeights }).status === 'focus').map((s) => s.id));
     const { value } = await ask({
       title: 'Sitzplan-Vorschlag',
       text: 'Die Schüler werden auf die Plätze des Raums verteilt, auch auf freie (nie auf Felder ohne Sitzplatz); wer nicht betroffen ist, bleibt möglichst sitzen.\n\n'
@@ -418,8 +428,8 @@ export function initSeating({ core, change, openReport }) {
     // Left out: absent today, and accommodations that say "not at random".
     const skip = K.absentIds(cls, localDate());
     for (const x of cls.students) if (x.rules.includes('noPick')) skip.add(x.id);
-    // Students whose latest grade is 4 or worse come up a bit more often, so they stay in view.
-    const boost = new Map(cls.students.filter((x) => Math.round(latestGrade(cls.results, x.id) ?? 0) >= WEAK_GRADE).map((x) => [x.id, GRADE_BOOST]));
+    // Students who stand at 4 or worse (weighted average of their grades) come up a bit more often, so they stay in view.
+    const boost = new Map(cls.students.filter((x) => Math.round(standing(cls, x, settings().gradeWeights).avg ?? 0) >= WEAK_GRADE).map((x) => [x.id, GRADE_BOOST]));
     const s = pick(cls.students, { weights: settings().weights, since: since(), dayStart: dayStart(), absent: skip, boost });
     if (!s) return showResult('Niemand da, der gezogen werden kann');
     animating = true;
@@ -467,7 +477,7 @@ export function initSeating({ core, change, openReport }) {
       observing = cls.id;
       const now = Date.now();
       const from = now - 30 * 864e5;
-      const focus = new Set(cls.students.filter((x) => profile(cls, x, { since: from, tags: settings().tags }).status === 'focus').map((x) => x.id));
+      const focus = new Set(cls.students.filter((x) => profile(cls, x, { since: from, tags: settings().tags, weights: settings().gradeWeights }).status === 'focus').map((x) => x.id));
       const ids = K.chooseObserved(cls.students, n, { now, focus, absent: K.absentIds(cls, today) });
       changeClass((c) => {
         c.observe = { day: today, ids, done: [], hidden: false };

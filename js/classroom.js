@@ -4,7 +4,7 @@
 
 export const newClass = (name, subjects = []) => ({
   id: crypto.randomUUID(), name, subjects, rows: 5, cols: 6, blocked: [], sideways: false, students: [], roomId: 'main',
-  rooms: [{ id: 'main', name: 'Klassenraum' }], results: [],
+  rooms: [{ id: 'main', name: 'Klassenraum' }], results: [], reviews: [],
 });
 
 // Class lists everywhere in name order, "5a" before "10b".
@@ -36,7 +36,7 @@ export function addStudents(cls, names) {
   for (const name of names) {
     cls.students.push({
       id: crypto.randomUUID(), name, activity: 0, seat: free.shift() ?? null, picks: [], disruptions: [], ratings: [], tags: [],
-      nta: '', rules: [], praise: [], absences: [], observed: [],
+      nta: '', rules: [], praise: [], absences: [], observed: [], perceived: [], bonus: [],
     });
   }
 }
@@ -50,11 +50,14 @@ export function moveToClass(from, to, id) {
   for (const r of from.rooms) delete r.seats?.[id];
   if (from.observe) for (const k of ['ids', 'done']) from.observe[k] = from.observe[k].filter((x) => x !== id);
   for (const r of from.results) {
-    if (!(id in r.points)) continue;
+    const maps = ['points', 'grades', 'zp'].filter((k) => r[k] && id in r[k]);
+    if (!maps.length) continue;
     let mine = to.results.find((x) => x.kind === r.kind && x.title === r.title);
-    if (!mine) to.results.push(mine = { ...r, points: {} });
-    mine.points[id] = r.points[id];
-    delete r.points[id];
+    if (!mine) to.results.push(mine = { ...r, points: {}, grades: {}, zp: {} });
+    for (const k of maps) {
+      (mine[k] ??= {})[id] = r[k][id];
+      delete r[k][id];
+    }
   }
   for (const d of s.disruptions) d.room = ''; // the old seats mean nothing in the new rooms (heatmap)
   s.seat = freeSeats(to)[0] ?? null;
@@ -164,6 +167,15 @@ export function addRoom(cls, name) {
   return id;
 }
 
+// Moves the whole seat plan (size, cells without a seat, every student's seat) into another room of
+// the class, e.g. when the class changes rooms; that room's old arrangement is replaced.
+export function copyRoom(cls, id) {
+  const target = cls.rooms.find((r) => r.id === id);
+  if (!target || id === cls.roomId) return;
+  Object.assign(target, snapshot(cls));
+  switchRoom(cls, id);
+}
+
 export function deleteRoom(cls, id) {
   if (cls.rooms.length < 2) return;
   if (id === cls.roomId) switchRoom(cls, cls.rooms.find((r) => r.id !== id).id);
@@ -188,8 +200,40 @@ export function prune(cls, ts, day, apply = true) {
     s.praise = keep(s.praise, (p) => p.ts >= ts);
     s.absences = keep(s.absences, (d) => d >= day);
     s.observed = keep(s.observed, (t) => t >= ts);
+    s.perceived = keep(s.perceived, (p) => p.ts >= ts);
   }
+  cls.reviews = keep(cls.reviews, (r) => r.day >= day);
   return n;
+}
+
+// ---------- after the lesson ----------
+// The tag the "how did you see them" question is about, e.g. "unaufmerksam" (null if there is none).
+export const attentionTag = (tags) => tags.find((t) => t.tone < 0 && /aufmerksam|konzentr|abgelenkt/i.test(t.name))?.name ?? null;
+
+// Students to ask about: with that tag, last seen as inattentive, or on today's observation list.
+export function toAsk(cls, tag, day, max = 8) {
+  const absent = absentIds(cls, day);
+  const observed = cls.observe?.day === day ? cls.observe.ids : [];
+  const rank = (s) => (tag && s.tags.includes(tag) ? 0 : s.perceived.at(-1)?.v === -1 ? 1 : observed.includes(s.id) ? 2 : 3);
+  return cls.students.filter((s) => !absent.has(s.id) && rank(s) < 3)
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'de')).slice(0, max);
+}
+
+// How the teacher saw a student in the lesson: 1 attentive, 0 as usual, -1 inattentive. Two answers in a
+// row against the tag change it: twice attentive removes it, twice inattentive sets it. → 'removed' | 'added' | null
+export function perceive(s, v, ts, tag) {
+  s.perceived.push({ ts, v });
+  const [a, b] = s.perceived.slice(-2).map((p) => p.v);
+  if (!tag || s.perceived.length < 2 || a !== b) return null;
+  if (a === 1 && s.tags.includes(tag)) {
+    s.tags = s.tags.filter((t) => t !== tag);
+    return 'removed';
+  }
+  if (a === -1 && !s.tags.includes(tag)) {
+    s.tags.push(tag);
+    return 'added';
+  }
+  return null;
 }
 
 // ---------- observation assignment ----------
@@ -293,6 +337,20 @@ export function makeGroups(students, size, mode, random = Math.random) {
 const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 // The timetable entry { day, from, to, cls, room } at a moment; a lesson counts from 5 minutes
 // before it starts, for setting up. day: 1 = Monday … 5 = Friday.
+// A weekday's lessons as blocks: lessons of a class in one subject with at most 15 minutes between them
+// (a double lesson) are one block. → [{ cls, subject, from, to }] by time
+export function blocks(timetable, day, classes) {
+  const out = [];
+  for (const e of timetable.filter((x) => x.day === day).sort((a, b) => a.from.localeCompare(b.from))) {
+    const subject = lessonSubject(e, classes.find((c) => c.id === e.cls));
+    const prev = out.at(-1);
+    if (prev?.cls === e.cls && prev.subject === subject && minutes(e.from) - minutes(prev.to) <= 15) {
+      if (e.to > prev.to) prev.to = e.to;
+    } else out.push({ cls: e.cls, subject, from: e.from, to: e.to });
+  }
+  return out;
+}
+
 // The subject of a timetable lesson; a class with a single subject needs none chosen.
 export const lessonSubject = (e, cls) => e.subject || (cls?.subjects.length === 1 ? cls.subjects[0] : '');
 

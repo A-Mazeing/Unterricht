@@ -78,7 +78,7 @@
       <select id="class-select" aria-label="Klasse"></select>
       <select id="room-select" aria-label="Raum" hidden></select>
       <span class="spacer"></span>
-      <span id="clock" class="clock" title="Uhrzeit und Rest der Stunde laut Stundenplan"></span>
+      <button type="button" id="clock" class="clock" title="Stunde auswerten: wer drankam, Notizen, Aufgaben"></button>
       <button type="button" id="sync-status" title="Backup-Details"></button>
       <button type="button" id="btn-allow" hidden>Drive-Zugriff erlauben</button>
       <button type="button" id="btn-week" title="Verlaufspläne und Folien der Woche hochladen und herunterladen"><svg class="icon"><use href="#i-calendar"/></svg><span class="label">Woche</span></button>
@@ -183,6 +183,7 @@
             <button type="button" id="room-rename">Raum umbenennen</button>
             <button type="button" id="room-delete" class="danger">Raum löschen</button>
           </div>
+          <select id="room-copy" aria-label="Sitzplan in einen anderen Raum übertragen" title="Die ganze Sitzordnung samt Schülern in einen anderen Raum der Klasse übernehmen, z. B. bei einem Raumwechsel" hidden></select>
           <div class="row">
             <button type="button" id="btn-suggest" title="Störer auseinander, Schüler mit Fokus nach vorne"><svg class="icon"><use href="#i-wand"/></svg>Sitzplan-Vorschlag</button>
             <button type="button" id="btn-print"><svg class="icon"><use href="#i-print"/></svg>Sitzplan drucken</button>
@@ -381,6 +382,7 @@
     </div>
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="tab-focus" aria-controls="panel-focus">Förderung</button>
+      <button type="button" role="tab" id="tab-grades" aria-controls="panel-grades">Noten</button>
       <button type="button" role="tab" id="tab-disr" aria-controls="panel-disr">Störungen</button>
       <button type="button" role="tab" id="tab-abs" aria-controls="panel-abs">Fehlzeiten</button>
       <button type="button" role="tab" id="tab-oral" aria-controls="panel-oral">Mündlich</button>
@@ -400,6 +402,18 @@
         <tbody></tbody>
       </table>
       <p class="muted small">Fokus: muss nächste WÜ abgeben, WÜ oder Tests unter 50 %, ab 3 Störungen, öfter schwache als gute Antworten oder ein Tag mit „-“. Gut: ab 85 %, öfter gute Antworten, mindestens 2× Lob oder ein Tag mit „+“. Störungen, Antworten und Lob zählen im gewählten Zeitraum.</p>
+    </section>
+
+    <section id="panel-grades" role="tabpanel" aria-labelledby="tab-grades" hidden>
+      <div class="row">
+        <button type="button" id="grades-import"><svg class="icon"><use href="#i-upload"/></svg>Excel importieren …</button>
+        <span class="spacer"></span>
+        <span id="grades-sum" class="summary"></span>
+      </div>
+      <fieldset id="grades-weights" class="grade-weights" hidden></fieldset>
+      <div class="table-scroll"><table id="grades-table" class="table"><thead></thead><tbody></tbody></table></div>
+      <p id="grades-none" class="muted"></p>
+      <p class="muted small">Stand = gewichteter Durchschnitt aller Noten. Steht keine Note in der Excel-Datei, rechnet die App mit dem Notenschlüssel deiner Vorlagen (ab 93 % eine 1, 80 % 2, 60 % 3, 45 % 4, 25 % 5). Die WÜs ergeben eine Note aus den zwei besten. Angewendete Zusatzpunkte kommen zu den Punkten des Tests, die Note wird dann neu berechnet. Wer bei 4 oder schlechter steht, wird beim Ziehen etwas öfter gezogen.</p>
     </section>
 
     <section id="panel-disr" role="tabpanel" aria-labelledby="tab-disr" hidden>
@@ -456,7 +470,7 @@
     <div class="dialog-head">
       <h2 id="xlsx-title">Excel importieren: <span id="xlsx-file"></span></h2>
     </div>
-    <p class="muted">Jedes Tabellenblatt gehört zu einer Klasse. Die Namen werden den Schülern der Klasse zugeordnet; erneutes Importieren ersetzt die WÜs und Tests mit demselben Namen.</p>
+    <p class="muted">Jedes Tabellenblatt gehört zu einer Klasse. Die Namen werden den Schülern der Klasse zugeordnet; erneutes Importieren ersetzt WÜs, Tests und LKs mit demselben Namen und die Zusatzpunkte aus demselben Blatt.</p>
     <ul id="xlsx-list" class="xlsx-list"></ul>
     <menu>
       <button type="button" id="xlsx-do" class="primary">Importieren</button>
@@ -509,6 +523,44 @@
     </form>
     <p class="muted small">„In Google Kalender“ öffnet einen fertig ausgefüllten Termin für deinen Kalender – so kommt die Erinnerung aufs Handy. Dabei geht nur der Text an Google: bitte keine Schülernamen hineinschreiben.</p>
     <ul id="todo-list" class="todo-list"></ul>
+  </dialog>
+
+  <!-- not .closable: a click beside it must not lose the notes; "Später" keeps them until the next lesson -->
+  <dialog id="review" class="wide" aria-labelledby="review-title">
+    <div class="dialog-head">
+      <h2 id="review-title">Stunde auswerten</h2>
+    </div>
+    <div class="review-body">
+      <section>
+        <p id="review-summary"></p>
+        <table id="review-table" class="table">
+          <thead><tr><th>Name</th><th>Dran</th><th>Antworten</th><th>Störungen</th><th>Lob</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="review-missed" class="muted"></p>
+      </section>
+      <section>
+        <div id="review-perceive-wrap">
+          <h3>Wie hast du sie wahrgenommen?</h3>
+          <p id="review-rule" class="muted small"></p>
+          <ul id="review-perceive" class="perceive"></ul>
+        </div>
+        <h3><label for="review-text">Notizen zur Stunde</label></h3>
+        <p id="review-last" class="muted small"></p>
+        <textarea id="review-text" rows="4" maxlength="2000" placeholder="Was lief nicht? Alles geschafft? Wo geht es nächste Woche weiter?"></textarea>
+        <h3>Aufgabe für die Erinnerungen</h3>
+        <form id="review-todo" class="row todo-form">
+          <input id="review-todo-text" maxlength="120" required placeholder="z. B. Arbeitsblatt 3 kopieren" aria-label="Woran erinnern?">
+          <input id="review-todo-due" type="datetime-local" aria-label="Wann?" title="Wann? Vorgabe: die nächste Stunde dieser Klasse im Fach (leer = ohne Termin)">
+          <button>Hinzufügen</button>
+        </form>
+        <ul id="review-added" class="muted small"></ul>
+      </section>
+    </div>
+    <menu>
+      <button type="button" id="review-save" class="primary">Speichern</button>
+      <button type="button" id="review-later" title="Schließen, Eingaben bleiben bis zur nächsten Stunde">Später</button>
+    </menu>
   </dialog>
 
   <dialog id="week" class="wide closable" aria-labelledby="week-title">

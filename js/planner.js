@@ -170,16 +170,19 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
   }
   $('#btn-todo').onclick = openTodo;
   $('#todo-close').onclick = () => $('#todo').close();
+  // Call inside a click: browsers ask for the notification permission only then.
+  async function addReminder(text, due) {
+    if (due && globalThis.Notification?.permission === 'default') Notification.requestPermission();
+    await change((s) => { s.reminders.push({ id: crypto.randomUUID(), text, due, done: false }); });
+    update();
+  }
   $('#todo-form').onsubmit = async (e) => {
     e.preventDefault();
     const text = $('#todo-text').value.replace(/\s+/g, ' ').trim();
     if (!text) return;
     const when = $('#todo-due').value;
-    // Asked here, inside the click: browsers allow the question only then.
-    if (when && globalThis.Notification?.permission === 'default') Notification.requestPermission();
     e.target.reset();
-    await change((s) => { s.reminders.push({ id: crypto.randomUUID(), text, due: when, done: false }); });
-    update();
+    await addReminder(text, when);
     renderTodo();
     $('#todo-text').focus();
   };
@@ -258,6 +261,7 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
   return {
     refresh,
     update,
+    addReminder,
     clear() {
       files = null;
       target = null;
