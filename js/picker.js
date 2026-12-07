@@ -19,7 +19,8 @@ function latest(students) {
 
 // Returns the student to call on, or null if nobody is present. Never the same one twice in a row.
 // since: start of the counting window; dayStart: start of today (omit to skip the daily round).
-export function pick(students, { weights, since, dayStart = Infinity, absent = new Set(), random = Math.random }) {
+// absent: ids left out (also students who must not be called on at random); boost: Map id → factor.
+export function pick(students, { weights, since, dayStart = Infinity, absent = new Set(), boost = new Map(), random = Math.random }) {
   const present = students.filter((s) => !absent.has(s.id));
   if (!present.length) return null;
   const today = (s) => recentPicks(s, dayStart);
@@ -28,7 +29,7 @@ export function pick(students, { weights, since, dayStart = Infinity, absent = n
   const last = latest(students);
   const candidates = round.length > 1 ? round.filter((s) => s !== last) : round;
   const min = Math.min(...present.map((s) => recentPicks(s, since)));
-  const w = candidates.map((s) => (weights[s.activity] ?? 1) * 0.5 ** (recentPicks(s, since) - min));
+  const w = candidates.map((s) => (weights[s.activity] ?? 1) * (boost.get(s.id) ?? 1) * 0.5 ** (recentPicks(s, since) - min));
   let r = random() * w.reduce((a, b) => a + b, 0);
   for (let i = 0; i < candidates.length; i++) if ((r -= w[i]) < 0) return candidates[i];
   return candidates.at(-1); // floating-point rest

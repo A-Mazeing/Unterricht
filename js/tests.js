@@ -8,6 +8,7 @@ import * as P from './plans.js';
 import * as A from './ampel.js';
 import * as G from './grades.js';
 import * as W from './worktimer.js';
+import * as PL from './planner.js';
 
 const out = [];
 let failed = 0;
@@ -332,6 +333,9 @@ await test('migrate: data from an older version gets the new fields', () => {
   assert(c.results.length === 0 && c.students[0].tags.length === 0 && c.students[0].nta === '' && s.settings.tags.length === 7, 'results, tags, accommodation');
   assert(c.students[0].praise.length === 0 && s.settings.praise.length === 4, 'praise');
   assert(s.settings.keepMonths === 12, 'retention');
+  assert(s.reminders.length === 0 && c.subject === '' && c.blocked.length === 0 && c.sideways === false, 'reminders, subject, no-seat cells');
+  assert(c.students[0].rules.length === 0 && c.students[0].observed.length === 0, 'accommodation rules, observations');
+  assert(s.settings.observe === 3 && s.settings.noPlans.length === 0 && s.settings.dismissed.length === 0, 'observation count, plan subjects, notices');
   const old = migrate({ classes: [{ id: 'k', name: '7b', absent: { date: '2026-12-01', ids: ['x'] }, students: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }], settings: {} });
   const [x, y] = old.classes[0].students;
   assert(x.absences.join() === '2026-12-01' && !y.absences.length && !('absent' in old.classes[0]), 'old absence of the day kept per student');
@@ -692,6 +696,130 @@ await test('work timer: run, pause, add a minute, done', () => {
   assert(W.timeLeft(t, 160e3) === 240e3 && t.total === 360e3, 'one more minute');
   assert(W.timeLeft(t, 1e9) === 0 && W.timeLeft(W.addMinute(t, 1e9), 1e9) === 60e3, 'done; +1 after the end restarts from now');
   assert(W.mmss(65) === '1:05', 'format');
+});
+
+const apply = (cls, moves) => { for (const [id, seat] of moves) cls.students.find((x) => x.id === id).seat = seat; };
+
+await test('no-seat cells: skipped when seating, moving and suggesting', () => {
+  const cls = { ...K.newClass('7b'), rows: 2, cols: 3 };
+  K.toggleBlocked(cls, [0, 1]);
+  K.addStudents(cls, ['A', 'B', 'C']);
+  const [a, b, c] = cls.students;
+  assert(`${a.seat}|${b.seat}|${c.seat}` === '0,0|0,2|1,0', 'the aisle is skipped');
+  K.moveStudent(cls, a.id, [0, 1]);
+  assert(a.seat.join() === '0,0', 'nobody can be moved onto it');
+  const forward = K.suggestSeats(cls, { front: new Set([c.id]) });
+  assert(forward.get(c.id)?.[0] === 0 && [...forward.values()].every((p) => !K.isBlocked(cls, p)), 'the suggestion never uses it');
+  K.toggleBlocked(cls, [1, 0]);
+  assert(c.seat === null && K.isBlocked(cls, [1, 0]), 'blocking an occupied seat takes the student off it');
+  K.toggleBlocked(cls, [0, 1]);
+  assert(!K.isBlocked(cls, [0, 1]) && cls.blocked.join() === '1,0', 'switched back');
+  K.resize(cls, 1, 3);
+  assert(!cls.blocked.length, 'cells outside a smaller plan go');
+});
+
+await test('accommodations: rows 1–2 and sitting alone, also with desk rows from the board backwards', () => {
+  const cls = { ...K.newClass('7b'), rows: 4, cols: 3 };
+  K.addStudents(cls, ['A', 'B', 'C', 'D', 'E']); // rows 1 and 2, one seat left in row 2
+  const [a, b, , , e] = cls.students;
+  K.moveStudent(cls, e.id, [3, 1]);
+  e.rules = ['front'];
+  a.rules = ['alone'];
+  assert(K.ruleProblems(cls, e).join() === 'sitzt nicht in Reihe 1–2' && K.ruleProblems(cls, a).join() === 'sitzt nicht allein', 'problems found');
+  assert(!K.ruleProblems(cls, b).length, 'no rules, no problems');
+  apply(cls, K.suggestSeats(cls, {}));
+  assert(e.seat[0] <= 1 && !K.ruleProblems(cls, e).length && !K.ruleProblems(cls, a).length, `suggestion keeps both rules: ${e.seat} / ${a.seat}`);
+  assert(new Set(cls.students.map((x) => String(x.seat))).size === 5, 'every student on an own seat');
+
+  const side = { ...K.newClass('Info'), rows: 2, cols: 2, sideways: true };
+  K.addStudents(side, ['A', 'B', 'C']); // 0,0 / 0,1 / 1,0
+  const [x] = side.students;
+  x.rules = ['alone'];
+  assert(K.besides(side, [0, 0]).map(String).join('|') === '-1,0|1,0', 'beside = the seats in front and behind');
+  assert(K.ruleProblems(side, x).join() === 'sitzt nicht allein', 'C sits beside A');
+  apply(side, K.suggestSeats(side, {}));
+  assert(!K.ruleProblems(side, x).length, 'moved apart along the desk row');
+});
+
+await test('picker: weak latest grade a bit more often; "not at random" never', () => {
+  const a = { id: 'a', activity: 0, picks: [] };
+  const b = { id: 'b', activity: 0, picks: [] };
+  const boost = new Map([['a', G.GRADE_BOOST]]);
+  assert(pick([a, b], { weights, since: 0, boost, random: () => 0.59 }) === a, 'weights 3 : 2, 0.59 falls on a');
+  assert(pick([a, b], { weights, since: 0, boost, random: () => 0.61 }) === b, '0.61 falls on b');
+  assert(pick([a, b], { weights, since: 0, random: () => 0.59 }) === b, 'without the boost 0.59 falls on b');
+  const results = [
+    { kind: 'note', title: 'HJ', date: '2026-02-01', points: { a: 2 } },
+    { kind: 'note', title: 'Q3', date: '2026-04-01', points: { a: 4.3, b: 1 } },
+    { kind: 'note', title: 'Alt', date: '2025-11-01', points: { a: 1 } },
+  ];
+  assert(G.latestGrade(results, 'a') === 4.3 && G.latestGrade(results, 'b') === 1 && G.latestGrade(results, 'c') === null, 'latest by date');
+});
+
+await test('excel: grade list with Summe, % and Note', async () => {
+  const sheet = G.parseSheet((await G.readXlsx(await xlsx([['8a-Phy', [
+    ['B1', 'Name'], ['C1', 'A1'], ['D1', 'A2'], ['E1', 'Summe'], ['F1', '%'], ['G1', 'Note'],
+    ['B2', 'Max. Punkte'], ['C2', 10], ['D2', 10], ['E2', 20],
+    ['B3', 'Bauer, Anna'], ['C3', 5], ['D3', 3], ['E3', 8], ['F3', 0.4], ['G3', '4-'],
+    ['B4', 'Kraus, Ben'], ['C4', 9], ['D4', 10], ['E4', 19], ['F4', 0.95], ['G4', 1],
+    ['B5', 'Neu, Clara'], ['C5', 7], ['G5', 'krank'],
+  ]]])))[0]);
+  assert(sheet.items.map((i) => i.title).join() === 'A1,A2' && !sheet.skipped.length, 'Summe, % and Note are no results');
+  assert(sheet.grades && sheet.students.map((x) => x.grade).join() === '4,1,', 'grades read, text is no grade');
+  const cls = K.newClass('8a');
+  K.addStudents(cls, ['Anna B.', 'Ben K.']);
+  const [a, b] = cls.students;
+  G.importSheet(cls, sheet);
+  assert(G.latestGrade(cls.results, a.id) === 4 && G.latestGrade(cls.results, b.id) === 1, 'stored per student');
+  G.importSheet(cls, sheet);
+  assert(cls.results.filter((r) => r.kind === 'note').length === 1, 'importing again replaces the grades');
+  const prof = G.profile(cls, a, { since: 0, tags: [] });
+  assert(prof.status === 'focus' && prof.focus.includes('Note 4'), 'grade 4 counts as focus');
+});
+
+await test('observation: longest not watched first, focus preferred, absent never', () => {
+  const now = 100 * 864e5;
+  const st = ['a', 'b', 'c', 'd'].map((id) => ({ id, observed: [] }));
+  st[0].observed = [now - 864e5]; // yesterday
+  st[1].observed = [now - 40 * 864e5]; // long ago: counts like never
+  const choose = (n, focus = []) => K.chooseObserved(st, n, { now, focus: new Set(focus), absent: new Set(['d']), random: () => 0 }).sort().join();
+  assert(choose(2) === 'b,c', 'not watched for long');
+  assert(choose(3) === 'a,b,c' && choose(9) === 'a,b,c', 'absent left out, never more than there are');
+  st[0].observed = [now - 25 * 864e5];
+  assert(choose(1, ['a']) === 'a', 'focus counts 10 days extra');
+});
+
+await test('week plans: dates, file names, missing plans and slides, calendar link', () => {
+  assert(PL.monday('2026-12-10') === '2026-12-07' && PL.monday('2026-12-07') === '2026-12-07' && PL.monday('2026-12-13') === '2026-12-07', 'monday of the week');
+  assert(PL.addDays('2026-12-31', 1) === '2027-01-01' && PL.addDays('2027-03-29', -1) === '2027-03-28', 'across the year and summer time');
+  assert(PL.fileName('2026-12-08', '7b', 'Brüche Einstieg.DOCX') === '2026-12-08_7b_Brüche Einstieg.docx', 'date, class, title');
+  assert(PL.fileName('2026-12-08', 'Ph_10', '2026-12-01_7b_Alt.pdf') === '2026-12-08_Ph-10_Alt.pdf', 'old prefix replaced, no underscore in the class');
+  const state = emptyState();
+  const phy = K.newClass('7b', 'Physik');
+  const ma = K.newClass('8a', 'Mathematik');
+  const none = K.newClass('9c');
+  state.classes.push(phy, ma, none);
+  state.settings.noPlans = ['Mathematik'];
+  state.settings.timetable = [
+    { day: 2, from: '08:50', to: '09:35', cls: phy.id }, { day: 2, from: '08:00', to: '08:45', cls: phy.id },
+    { day: 2, from: '10:00', to: '10:45', cls: ma.id }, { day: 3, from: '08:00', to: '08:45', cls: none.id },
+  ];
+  const week = PL.lessons(state, '2026-12-07', 5);
+  assert(week.length === 1 && week[0].date === '2026-12-08' && week[0].from === '08:00' && week[0].cls === phy, 'one per class and day; only subjects with plans');
+  assert(PL.missing(week[0], { plan: ['2026-12-08_7B_Brüche.docx', '2026-12-09_7b_x.docx'], slides: ['2026-12-08_8a_y.pptx'] }).join() === 'slides', 'plan there, slides missing');
+  assert(PL.missing(week[0], { plan: [], slides: [] }).join() === 'plan,slides', 'both missing');
+  const url = new URL(PL.calendarUrl('iPad-Profile ausrollen', '2026-12-08T07:30'));
+  assert(url.host === 'calendar.google.com' && url.searchParams.get('text') === 'iPad-Profile ausrollen', 'calendar page with the text');
+  assert(url.searchParams.get('dates') === '20261208T073000/20261208T080000', `half an hour: ${url.searchParams.get('dates')}`);
+});
+
+await test('drive: subfolders for plans and slides', async () => {
+  const drive = fakeDir();
+  await D.saveFile(drive, 'Folien', '2026-12-08_7b_A.pptx', 'x');
+  drive.dirs.get('Folien').files.set('~$lock.pptx', '');
+  assert((await D.names(drive, 'Folien')).join() === '2026-12-08_7b_A.pptx', 'saved; Office lock files left out');
+  assert(await (await D.getFile(drive, 'Folien', '2026-12-08_7b_A.pptx')).text() === 'x', 'read back');
+  assert(!(await D.names(drive, 'Verlaufspläne')).length && drive.dirs.has('Verlaufspläne'), 'empty folder created on first use');
 });
 
 document.getElementById('out').textContent =`${out.join('\n')}\n\n${failed ? `${failed} FEHLGESCHLAGEN` : 'ALLE TESTS OK'}`;

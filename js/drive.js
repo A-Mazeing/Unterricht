@@ -1,4 +1,4 @@
-// Reads and writes the "Backup" and "Verlaufspläne" subfolders of the connected Drive folder through the
+// Reads and writes the "Backup", "Verlaufspläne" and "Folien" subfolders of the connected Drive folder through the
 // File System Access API. Works with any directory handle, so tests can pass a fake.
 export const supported = 'showDirectoryPicker' in globalThis;
 export const CURRENT = 'cockpit-aktuell.enc';
@@ -50,8 +50,9 @@ export async function list(root) {
   return names.sort((a, b) => (a === CURRENT ? -1 : b === CURRENT ? 1 : date(b).localeCompare(date(a))));
 }
 
-// Lesson plan files in the "Verlaufspläne" subfolder (created on first use, so you see where they go).
-const plansDir = (root) => root.getDirectoryHandle('Verlaufspläne', { create: true });
+// Subfolders such as "Verlaufspläne" and "Folien" are created on first use, so you see where files go.
+const folder = (root, dir) => root.getDirectoryHandle(dir, { create: true });
+const plansDir = (root) => folder(root, 'Verlaufspläne');
 
 export async function planFiles(root) {
   const files = [];
@@ -61,7 +62,22 @@ export async function planFiles(root) {
   return files;
 }
 
-export const planFile = async (root, name) => (await (await plansDir(root)).getFileHandle(name)).getFile();
+export const planFile = (root, name) => getFile(root, 'Verlaufspläne', name);
+
+// File names in a subfolder, without Office lock files ("~$…") and hidden files.
+export async function names(root, dir) {
+  const out = [];
+  for await (const [name, h] of (await folder(root, dir)).entries()) if (h.kind === 'file' && !/^(~\$|\.)/.test(name)) out.push(name);
+  return out;
+}
+
+export const getFile = async (root, dir, name) => (await (await folder(root, dir)).getFileHandle(name)).getFile();
+
+export async function saveFile(root, dir, name, data) {
+  const w = await (await (await folder(root, dir)).getFileHandle(name, { create: true })).createWritable();
+  await w.write(data);
+  await w.close();
+}
 
 // Writes the current backup plus one copy per day and drops daily copies older than KEEP_DAYS.
 export async function saveCurrent(root, text, today) {

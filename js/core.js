@@ -5,6 +5,7 @@ import * as D from './drive.js';
 export const MIN_PASSWORD = 12;
 export const emptyState = () => ({
   classes: [],
+  reminders: [], // { id, text, due: 'YYYY-MM-DDTHH:MM' or '', done }
   settings: {
     lockAfterMin: 15,
     keepMonths: 12, // dated entries older than this are deleted (0 = keep everything)
@@ -17,6 +18,9 @@ export const emptyState = () => ({
     praise: ['Gute Mitarbeit', 'Gute Idee', 'Hilfsbereit', 'Sorgfältig gearbeitet'],
     timetable: [], // { day, from, to, cls, room }
     ampel: 5, // noise light sensitivity 1–10
+    observe: 3, // students to watch closely per lesson (0 = off)
+    noPlans: [], // subjects without lesson plans and slides (no week slots, no "missing" notices)
+    dismissed: [], // notices clicked away, e.g. 'plan:2026-12-08:<class id>'
     // tone 1 = good sign, -1 = needs attention
     tags: [{ name: 'passt gut auf', tone: 1 }, { name: 'arbeitet aktiv mit', tone: 1 }, { name: 'hilft anderen', tone: 1 },
       { name: 'unaufmerksam', tone: -1 }, { name: 'braucht Hilfe', tone: -1 }, { name: 'Hausaufgaben fehlen oft', tone: -1 },
@@ -28,13 +32,17 @@ export const emptyState = () => ({
 export function migrate(s) {
   const d = emptyState().settings;
   s.settings = { ...d, ...s.settings, weights: { ...d.weights, ...s.settings?.weights } };
+  s.reminders ??= [];
   for (const c of s.classes) {
+    c.subject ??= ''; // Fach
+    c.blocked ??= []; // cells without a seat
+    c.sideways ??= false;
     c.rows ??= 5;
     c.cols ??= 6;
     c.students ??= [];
     c.roomId ??= 'main';
     c.rooms ??= [{ id: 'main', name: 'Klassenraum' }];
-    c.results ??= []; // imported WÜs and tests
+    c.results ??= []; // imported WÜs, tests and grades
     for (const st of c.students) {
       st.activity ??= 0;
       st.seat ??= null;
@@ -43,6 +51,8 @@ export function migrate(s) {
       st.ratings ??= [];
       st.tags ??= [];
       st.nta ??= ''; // Nachteilsausgleich: shown to the teacher when the student is called on
+      st.rules ??= []; // accommodation rules, see classroom.js RULES
+      st.observed ??= []; // when the student was in the observation assignment
       st.praise ??= [];
       st.absences ??= [];
       for (const d of st.disruptions) d.room ??= c.roomId;

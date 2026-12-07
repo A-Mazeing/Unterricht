@@ -56,11 +56,19 @@ export async function readXlsx(buf) {
 }
 
 const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
+// 1–6 from a number or a text like "4-" or "3,5"; anything else is no grade.
+const grade = (v) => {
+  const n = Number(/^[1-6]([.,]\d+)?/.exec(str(v))?.[0].replace(',', '.'));
+  return n >= 1 && n <= 6 ? n : null;
+};
 const SUMMARY = /^(durchschnitt|mittelwert|schnitt|summe|bei nur)/i;
+// Computed columns right of the results (in grade lists often without an empty column before them).
+const COMPUTED = /^(summe|gesamt|prozent|note|zensur)\b|^%/i;
 
 // One sheet in the layout of the WÜ template: a header row with "Name" and one column per
 // exercise or test, optional rows "Datum" and "Max. Punkte", then one row per student.
-// The computed columns to the right start after an empty header and are left out.
+// The computed columns to the right (after an empty header, or "Summe", "%", "Note") are left out;
+// a "Note" column is read as the grade.
 // Returns null for sheets without such a table (e.g. the instructions sheet).
 export function parseSheet({ name, rows }) {
   const at = (r, c) => rows[r]?.[c] ?? null;
@@ -75,7 +83,9 @@ export function parseSheet({ name, rows }) {
     return null;
   };
   const items = [];
-  for (let c = nameCol + 1; str(at(head, c)); c++) items.push({ col: c, title: str(at(head, c)), date: null, max: null });
+  for (let c = nameCol + 1; str(at(head, c)) && !COMPUTED.test(str(at(head, c))); c++) items.push({ col: c, title: str(at(head, c)), date: null, max: null });
+  // A grade column ("Note") may sit among the computed columns on the right.
+  const gradeCol = rows[head].findIndex((v, c) => c > nameCol && /^(note|zensur)\b/i.test(str(v)));
   const students = [];
   for (let r = head + 1; r < rows.length; r++) {
     const who = str(at(r, nameCol));
@@ -85,7 +95,7 @@ export function parseSheet({ name, rows }) {
     } else if (/^max/i.test(who)) {
       for (const it of items) if (at(r, it.col) > 0) it.max = at(r, it.col);
     } else {
-      students.push({ name: who, values: items.map((it) => (typeof at(r, it.col) === 'number' ? at(r, it.col) : null)) });
+      students.push({ name: who, values: items.map((it) => (typeof at(r, it.col) === 'number' ? at(r, it.col) : null)), grade: gradeCol < 0 ? null : grade(at(r, gradeCol)) });
     }
   }
   // Only columns somebody wrote; without the maximum there is no percentage.
@@ -98,7 +108,8 @@ export function parseSheet({ name, rows }) {
     subject: label(/^fach:?$/i),
     kind: /übung|\bwü/i.test(words) ? 'wue' : 'test',
     items: used.map(({ title, date, max }) => ({ title, date, max })),
-    students: students.map((s) => ({ name: s.name, values: used.map((it) => s.values[it.i]) })),
+    students: students.map((s) => ({ name: s.name, values: used.map((it) => s.values[it.i]), grade: s.grade })),
+    grades: students.some((s) => s.grade !== null),
     skipped: written.filter((it) => !it.max).map((it) => it.title),
   };
 }
@@ -166,6 +177,15 @@ export function importSheet(cls, sheet, addMissing = false) {
     if (i >= 0) cls.results[i] = entry;
     else cls.results.push(entry);
   });
+  if (sheet.grades) { // one entry per sheet: { kind: 'note', title, date, points: id → grade }
+    const points = {};
+    for (const r of rows) if (r.student && r.grade !== null) points[r.student.id] = r.grade;
+    const date = sheet.items.map((it) => it.date).filter(Boolean).sort().at(-1) ?? new Date().toISOString().slice(0, 10);
+    const entry = { kind: 'note', title: sheet.sheet, date, max: null, points };
+    const i = cls.results.findIndex((x) => x.kind === 'note' && x.title === entry.title);
+    if (i >= 0) cls.results[i] = entry;
+    else cls.results.push(entry);
+  }
   return { matched: rows.length - missing.length, added: addMissing ? missing.length : 0, missing: addMissing ? [] : missing.map((r) => r.name) };
 }
 
@@ -185,6 +205,15 @@ export function wueSummary(results, id) {
     must: done.length === 0 && wue.length >= 2,
   };
 }
+
+// The student's latest imported grade (by date, then import order), or null.
+export function latestGrade(results, id) {
+  const notes = results.filter((r) => r.kind === 'note' && typeof r.points[id] === 'number');
+  return notes.length ? notes.reduce((a, b) => ((b.date ?? '') >= (a.date ?? '') ? b : a)).points[id] : null;
+}
+// "4 oder schlechter": such students are called on a bit more often, so they stay in view.
+export const WEAK_GRADE = 4;
+export const GRADE_BOOST = 1.5; // shortcut: fixed factor; make it a setting if it feels too strong or weak
 
 // Tests: the average percentage of all tests written.
 export function testSummary(results, id) {
@@ -210,6 +239,7 @@ export const STRONG = 0.85;
 export function profile(cls, s, { since, tags }) {
   const wue = wueSummary(cls.results, s.id);
   const test = testSummary(cls.results, s.id);
+  const note = latestGrade(cls.results, s.id);
   const disruptions = s.disruptions.filter((d) => d.ts >= since).length;
   const ratings = s.ratings.filter((r) => r.ts >= since);
   const plus = ratings.filter((r) => r.v > 0).length;
@@ -221,6 +251,7 @@ export function profile(cls, s, { since, tags }) {
   if (wue.must) focus.push('muss nächste WÜ abgeben');
   if (wue.percent !== null && wue.percent < WEAK) focus.push(`WÜ ${pct(wue.percent)}`);
   if (test.percent !== null && test.percent < WEAK) focus.push(`Tests ${pct(test.percent)}`);
+  if (note !== null && Math.round(note) >= WEAK_GRADE) focus.push(`Note ${String(note).replace('.', ',')}`);
   if (disruptions >= 3) focus.push(`${disruptions} Störungen`);
   if (minus >= 2 && minus > plus) focus.push('oft schwache Antworten');
   focus.push(...s.tags.filter((t) => tone(t) < 0));
@@ -229,5 +260,5 @@ export function profile(cls, s, { since, tags }) {
   if (plus >= 2 && plus > minus) good.push('oft gute Antworten');
   if (praise >= 2) good.push(`${praise}× Lob`);
   good.push(...s.tags.filter((t) => tone(t) > 0));
-  return { wue, test, disruptions, plus, minus, praise, focus, good, status: focus.length ? 'focus' : good.length ? 'good' : 'ok' };
+  return { wue, test, note, disruptions, plus, minus, praise, focus, good, status: focus.length ? 'focus' : good.length ? 'good' : 'ok' };
 }

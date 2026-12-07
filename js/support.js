@@ -3,6 +3,7 @@
 // Also the Excel import and the editor for tags and accommodation (used in edit mode too).
 import * as G from './grades.js';
 import { sameClass } from './plans.js';
+import { RULES, byName } from './classroom.js';
 import { $, el, toast, notify, confirmed } from './dom.js';
 
 const pct = (p) => (p === null ? '–' : `${Math.round(p * 100)} %`);
@@ -28,6 +29,12 @@ export function profileEditor(s, tags, update) {
         rows: 2, maxLength: 300, value: s.nta, placeholder: 'z. B. nicht schriftlich an der Tafel drannehmen',
         onchange: (e) => update((x) => { x.nta = e.target.value.trim(); }),
       })),
+    // What the app itself keeps to: the random pick and the seat plan suggestion.
+    el('div', { className: 'rules', role: 'group', ariaLabel: 'Nachteilsausgleich-Regeln' }, ...Object.entries(RULES).map(([key, label]) => el('label', { className: 'check' },
+      el('input', {
+        type: 'checkbox', checked: s.rules.includes(key),
+        onchange: (e) => update((x) => { x.rules = e.target.checked ? [...new Set([...x.rules, key])] : x.rules.filter((r) => r !== key); }),
+      }), label))),
   ];
 }
 
@@ -61,7 +68,7 @@ export function initSupport({ core, change }) {
       el('span', { className: 'n-good', textContent: `${n('good')} stehen gut` }));
     const list = (kind) => c.results.filter((r) => r.kind === kind).map((r) => `${r.title}${r.date ? ` (${dateDe(r.date)})` : ''}`).join(', ');
     $('#focus-info').textContent = c.results.length
-      ? [list('wue') && `WÜs: ${list('wue')}`, list('test') && `Tests: ${list('test')}`].filter(Boolean).join(' · ')
+      ? [list('wue') && `WÜs: ${list('wue')}`, list('test') && `Tests: ${list('test')}`, list('note') && `Noten: ${list('note')}`].filter(Boolean).join(' · ')
       : 'Noch keine WÜs oder Tests importiert. „Excel importieren …“ liest deine WÜ-Liste (ein Blatt pro Klasse).';
 
     $('#focus-table tbody').replaceChildren(...rows.flatMap(({ s, p }) => {
@@ -89,6 +96,8 @@ export function initSupport({ core, change }) {
       }));
       const wue = results('wue');
       const tests = results('test');
+      const notes = c.results.filter((r) => r.kind === 'note' && typeof r.points[s.id] === 'number')
+        .map((r) => el('li', { textContent: `${r.title}${r.date ? ` (${dateDe(r.date)})` : ''}: Note ${String(r.points[s.id]).replace('.', ',')}` }));
       const praise = [...s.praise].reverse().map((x) => el('li', {}, `${day(x.ts)} – ${x.text} `, el('button', {
         type: 'button', className: 'link', textContent: 'löschen',
         onclick: async () => {
@@ -100,6 +109,7 @@ export function initSupport({ core, change }) {
         el('div', {},
           el('h4', { textContent: 'WÜs' }), list(wue),
           el('h4', { textContent: 'Tests' }), list(tests),
+          el('h4', { textContent: 'Noten (die letzte zählt beim Ziehen)' }), list(notes),
           el('h4', { textContent: 'Lob und positive Notizen' }), list(praise)),
         el('div', {}, el('h4', { textContent: 'Tags' }), ...profileEditor(s, tags, updateStudent(s.id))))))];
     }));
@@ -137,8 +147,9 @@ export function initSupport({ core, change }) {
           el('label', { className: 'inline' }, 'Klasse',
             el('select', { onchange: (e) => { p.classId = e.target.value; renderImport(); } },
               el('option', { value: '', textContent: '– nicht importieren –', selected: !c }),
-              ...classes.map((k) => el('option', { value: k.id, textContent: k.name, selected: k === c }))))),
+              ...[...classes].sort(byName).map((k) => el('option', { value: k.id, textContent: k.name, selected: k === c }))))),
         el('p', { className: 'muted', textContent: `${items.length} ${kind === 'wue' ? 'WÜ' : 'Test'}${items.length === 1 ? '' : 's'}: ${items.map((i) => i.title).join(', ') || '–'}`
+          + (p.sheet.grades ? ' · mit Spalte „Note“' : '')
           + (skipped.length ? ` · ohne Max.-Punkte, nicht übernommen: ${skipped.join(', ')}` : '') }),
         c ? el('p', { textContent: `${rows.length - missing.length} von ${rows.length} Namen zugeordnet.${missing.length ? ` Nicht gefunden: ${missing.join(', ')}` : ''}` }) : '',
         c && missing.length ? el('label', { className: 'check' },
@@ -180,7 +191,7 @@ export function initSupport({ core, change }) {
           const c = st.classes.find((k) => k.id === p.classId);
           if (!c) continue;
           const r = G.importSheet(c, p.sheet, p.add);
-          done.push(`${c.name}: ${r.matched + r.added} Schüler, ${p.sheet.items.length} ${p.sheet.kind === 'wue' ? 'WÜ' : 'Test'}${p.sheet.items.length === 1 ? '' : 's'}`);
+          done.push(`${c.name}: ${r.matched + r.added} Schüler, ${p.sheet.items.length} ${p.sheet.kind === 'wue' ? 'WÜ' : 'Test'}${p.sheet.items.length === 1 ? '' : 's'}${p.sheet.grades ? ', Noten' : ''}`);
         }
       });
     }

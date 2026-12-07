@@ -6,7 +6,7 @@ import * as K from './classroom.js';
 import { pick, recentPicks, LEVELS, LABELS, TITLES } from './picker.js';
 import { $, el, toast, ask, confirmed, promptText } from './dom.js';
 import { profileEditor } from './support.js';
-import { profile } from './grades.js';
+import { profile, latestGrade, WEAK_GRADE, GRADE_BOOST } from './grades.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clean = (t) => String(t).replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -50,7 +50,7 @@ export function initSeating({ core, change, openReport }) {
   function render() {
     const cls = current();
     classId = cls?.id ?? null;
-    $('#class-select').replaceChildren(...core.state.classes.map((c) => el('option', { value: c.id, textContent: c.name, selected: c === cls })));
+    $('#class-select').replaceChildren(...[...core.state.classes].sort(K.byName).map((c) => el('option', { value: c.id, textContent: c.name, selected: c === cls })));
     $('#class-select').hidden = !cls;
     $('#room-select').hidden = !cls || cls.rooms.length < 2;
     $('#room-select').replaceChildren(...(cls?.rooms ?? []).map((r) => el('option', { value: r.id, textContent: r.name, selected: r.id === cls.roomId })));
@@ -63,7 +63,7 @@ export function initSeating({ core, change, openReport }) {
     $('#btn-edit').setAttribute('aria-pressed', editing);
     $('#btn-view .label').textContent = settings().view === 'teacher' ? 'Lehrersicht' : 'Klassensicht';
     $('#pick-hint').replaceChildren(...(editing
-      ? ['Bearbeiten: Schüler auf einen anderen Platz ziehen, anklicken für Name, Aktivität, Tags und Nachteilsausgleich.']
+      ? ['Bearbeiten: Schüler auf einen anderen Platz ziehen, anklicken für Name, Aktivität, Tags und Nachteilsausgleich. Leeren Platz anklicken: dort ist kein Sitzplatz (Gang).']
       : [el('kbd', { textContent: 'Leertaste' }), ' zieht jemanden · Klick auf einen Platz: fehlt heute · Rechtsklick: Meldung, Lob oder Störung']));
     // The accommodation of the picked student, for the teacher only: hidden while the screen may be projected.
     const picked = pickedId && cls.students.find((k) => k.id === pickedId);
@@ -76,6 +76,7 @@ export function initSeating({ core, change, openReport }) {
     for (const b of $('#rate').querySelectorAll('button')) b.setAttribute('aria-pressed', Number(b.dataset.v) === rated);
     $('#btn-discreet').setAttribute('aria-pressed', settings().discreet);
     renderGrid(cls);
+    renderObserve(cls);
     if (editing) renderEditor(cls);
   }
 
@@ -87,7 +88,7 @@ export function initSeating({ core, change, openReport }) {
     for (let i = 0; i < cls.rows; i++) {
       for (let j = 0; j < cls.cols; j++) {
         const seat = teacher ? [cls.rows - 1 - i, cls.cols - 1 - j] : [i, j];
-        cells.push(seatCell(seat, bySeat.get(seat.join()), absent));
+        cells.push(seatCell(cls, seat, bySeat.get(seat.join()), absent));
       }
     }
     $('#room').classList.toggle('teacher', teacher);
@@ -96,20 +97,34 @@ export function initSeating({ core, change, openReport }) {
     $('#grid').replaceChildren(...cells);
   }
 
-  function seatCell(seat, s, absent) {
+  function seatCell(cls, seat, s, absent) {
     const where = `Reihe ${seat[0] + 1}, Platz ${seat[1] + 1}`;
     if (!s) {
-      if (!editing) return el('div', { className: 'seat empty' });
-      const b = el('button', { type: 'button', className: 'seat empty', ariaLabel: `Freier Platz, ${where}` });
-      dropTarget(b, seat);
-      b.onclick = () => { if (moving && selectedId) move(selectedId, seat); };
+      const blocked = K.isBlocked(cls, seat);
+      const className = `seat empty${blocked ? ' blocked' : ''}`;
+      if (!editing) return el('div', { className });
+      const b = el('button', {
+        type: 'button', className, textContent: blocked ? '×' : '',
+        title: blocked ? 'Kein Sitzplatz – klicken: wieder ein Platz' : 'Freier Platz – klicken: kein Sitzplatz (z. B. Gang)',
+        ariaLabel: `${blocked ? 'Kein Sitzplatz' : 'Freier Platz'}, ${where}`,
+      });
+      if (!blocked) dropTarget(b, seat);
+      b.onclick = () => {
+        if (moving && selectedId) { if (!blocked) move(selectedId, seat); } else changeClass((c) => K.toggleBlocked(c, seat));
+      };
       return b;
     }
     const b = el('button', { type: 'button', className: 'seat occupied' }, el('span', { className: 'name', textContent: s.name }));
     b.dataset.id = s.id;
     if (editing) {
       b.append(el('span', { className: `badge a${s.activity}`, textContent: LABELS[s.activity], title: TITLES[s.activity] }));
-      if (s.nta) b.append(el('span', { className: 'nta-mark', textContent: 'ⓘ', title: `Nachteilsausgleich: ${s.nta}` }));
+      const problems = K.ruleProblems(cls, s);
+      if (s.nta || s.rules.length) {
+        b.append(el('span', {
+          className: `nta-mark${problems.length ? ' bad' : ''}`, textContent: problems.length ? '⚠' : 'ⓘ',
+          title: [s.nta && `Nachteilsausgleich: ${s.nta}`, ...s.rules.map((r) => K.RULES[r]), ...problems.map((x) => `Achtung: ${x}`)].filter(Boolean).join('\n'),
+        }));
+      }
       b.classList.toggle('selected', s.id === selectedId);
       b.ariaLabel = `${s.name}, ${where}, Aktivität ${LABELS[s.activity]}`;
       b.draggable = true;
@@ -176,6 +191,7 @@ export function initSeating({ core, change, openReport }) {
   function renderEditor(cls) {
     $('#grid-rows').value = cls.rows;
     $('#grid-cols').value = cls.cols;
+    $('#grid-sideways').checked = cls.sideways;
     $('#room-info').textContent = `Sitzplan für: ${roomName(cls)}${cls.rooms.length > 1 ? ' (oben umschalten)' : ''}`;
     $('#room-delete').disabled = cls.rooms.length < 2;
 
@@ -190,6 +206,7 @@ export function initSeating({ core, change, openReport }) {
       $('#st-move').textContent = moving ? 'Ziel-Platz anklicken … (Esc)' : 'Verschieben';
       if (!$('#st-profile textarea:focus')) $('#st-profile').replaceChildren(...profileEditor(s, settings().tags, changeSelected));
       $('#st-unseat').disabled = !s.seat;
+      $('#st-problems').textContent = K.ruleProblems(cls, s).map((x) => `⚠ ${x}`).join(' · ');
     }
 
     const loose = cls.students.filter((x) => !x.seat);
@@ -249,24 +266,19 @@ export function initSeating({ core, change, openReport }) {
     render();
   };
 
-  $('#class-new').onclick = $('#no-class-new').onclick = async () => {
-    const name = clean(await promptText('Neue Klasse', 'Name der Klasse, z. B. 7b') ?? '');
-    if (!name) return;
-    const cls = K.newClass(name);
+  // Classes are managed in the settings (Klassen); this button is only for the very first one.
+  // A new class becomes the current one, in edit mode, so the names can go in right away.
+  function addClass(name, subject = '') {
+    const cls = K.newClass(name, subject);
     classId = cls.id;
     localStorage.setItem('cockpit-class', classId);
     editing = true;
-    change((s) => s.classes.push(cls));
-  };
-  $('#class-rename').onclick = async () => {
-    const name = clean(await promptText('Klasse umbenennen', 'Neuer Name', current().name) ?? '');
-    if (name) changeClass((c) => { c.name = name; });
-  };
-  $('#class-delete').onclick = async () => {
-    const { id, name } = current();
-    if (!await confirmed(`Klasse „${name}“ löschen?`, 'Alle Schüler, Ziehungen, Störungen und Ergebnisse dieser Klasse werden gelöscht. Ältere Stände bleiben im Drive-Backup.', 'Löschen', true)) return;
-    selectedId = null;
-    change((s) => { s.classes = s.classes.filter((k) => k.id !== id); });
+    selectedId = pickedId = lastAction = lastPick = null;
+    return change((s) => s.classes.push(cls));
+  }
+  $('#no-class-new').onclick = async () => {
+    const name = clean(await promptText('Neue Klasse', 'Name der Klasse, z. B. 7b') ?? '');
+    if (name) addClass(name);
   };
   $('#room-select').onchange = (e) => {
     e.target.blur(); // a focused select would take the arrow keys meant for the lesson plan
@@ -291,16 +303,20 @@ export function initSeating({ core, change, openReport }) {
     $('#print-title').textContent = `${cls.name} · ${roomName(cls)} · Sitzplan, Stand ${new Date().toLocaleDateString('de-DE')}`;
     print();
   };
+  $('#grid-sideways').onchange = (e) => changeClass((c) => { c.sideways = e.target.checked; });
+
   $('#btn-suggest').onclick = async () => {
     const cls = current();
+    const ruled = (r) => cls.students.filter((s) => s.seat && s.rules.includes(r)).length;
     const from = Date.now() - 30 * 864e5;
     const trouble = new Map(cls.students.map((s) => [s.id, Math.min(3, s.disruptions.filter((d) => d.ts >= from).length)]));
     const front = new Set(cls.students.filter((s) => profile(cls, s, { since: from, tags: settings().tags }).status === 'focus').map((s) => s.id));
     const { value } = await ask({
       title: 'Sitzplan-Vorschlag',
-      text: 'Die Schüler tauschen nur die belegten Plätze untereinander; wer nicht betroffen ist, bleibt möglichst sitzen.\n\n'
+      text: 'Die Schüler werden auf die Plätze des Raums verteilt, auch auf freie (nie auf Felder ohne Sitzplatz); wer nicht betroffen ist, bleibt möglichst sitzen.\n\n'
         + `• Störer trennen: ${[...trouble.values()].filter(Boolean).length} Schüler mit Störungen in den letzten 30 Tagen sitzen nicht neben- oder hintereinander.\n`
-        + `• Fokus nach vorne: ${front.size} Schüler mit Fokus (Auswertung → Förderung) kommen nach vorne.\n\n`
+        + `• Fokus nach vorne: ${front.size} Schüler mit Fokus (Auswertung → Förderung) kommen nach vorne.\n`
+        + `• Nachteilsausgleich (gilt immer): ${ruled('front')} sitzen in Reihe 1–2, ${ruled('alone')} sitzen allein.\n\n`
         + 'Danach kannst du von Hand umsetzen oder alles rückgängig machen.',
       buttons: [['Beides', 'both'], ['Nur Störer trennen', 'apart'], ['Nur Fokus nach vorne', 'front'], ['Abbrechen', '']],
     });
@@ -381,10 +397,13 @@ export function initSeating({ core, change, openReport }) {
   async function doPick() {
     const cls = current();
     if (!cls || editing || animating) return;
-    const s = pick(cls.students, {
-      weights: settings().weights, since: since(), dayStart: dayStart(), absent: K.absentIds(cls, localDate()),
-    });
-    if (!s) return showResult('Niemand anwesend');
+    // Left out: absent today, and accommodations that say "not at random".
+    const skip = K.absentIds(cls, localDate());
+    for (const x of cls.students) if (x.rules.includes('noPick')) skip.add(x.id);
+    // Students whose latest grade is 4 or worse come up a bit more often, so they stay in view.
+    const boost = new Map(cls.students.filter((x) => Math.round(latestGrade(cls.results, x.id) ?? 0) >= WEAK_GRADE).map((x) => [x.id, GRADE_BOOST]));
+    const s = pick(cls.students, { weights: settings().weights, since: since(), dayStart: dayStart(), absent: skip, boost });
+    if (!s) return showResult('Niemand da, der gezogen werden kann');
     animating = true;
     pickedId = null;
     showResult('');
@@ -417,6 +436,37 @@ export function initSeating({ core, change, openReport }) {
     }, id);
     toast({ pick: 'Ziehung', disruption: 'Störung', praise: 'Lob' }[type] + ' zurückgenommen');
   }
+
+  // ---------- observation assignment ----------
+  // The first time a class is shown on a day, a few students are chosen to watch closely (Einstellungen →
+  // Unterricht). The list is stored with the class, so it stays the same all day and on other devices.
+  let observing = null; // class whose list is being made, so render() starts it only once
+  function renderObserve(cls) {
+    const today = localDate();
+    const o = cls.observe?.day === today ? cls.observe : null;
+    const n = settings().observe;
+    if (!o && n > 0 && !editing && observing !== cls.id && cls.students.length) {
+      observing = cls.id;
+      const now = Date.now();
+      const from = now - 30 * 864e5;
+      const focus = new Set(cls.students.filter((x) => profile(cls, x, { since: from, tags: settings().tags }).status === 'focus').map((x) => x.id));
+      const ids = K.chooseObserved(cls.students, n, { now, focus, absent: K.absentIds(cls, today) });
+      changeClass((c) => {
+        c.observe = { day: today, ids, done: [], hidden: false };
+        for (const x of c.students) if (ids.includes(x.id)) x.observed.push(now);
+      }, cls.id).finally(() => { observing = null; });
+    }
+    // Names only for the teacher: hidden in discreet mode, since the class may see the screen.
+    $('#observe').hidden = !o || !n || o.hidden || !o.ids.length || editing || settings().discreet;
+    if ($('#observe').hidden) return;
+    $('#observe-list').replaceChildren(...o.ids.map((id) => cls.students.find((x) => x.id === id)).filter(Boolean).map((x) => el('li', {},
+      el('label', { className: 'check' }, el('input', {
+        type: 'checkbox', checked: o.done.includes(x.id),
+        onchange: (e) => changeClass((c) => { if (c.observe) c.observe.done = e.target.checked ? [...c.observe.done, x.id] : c.observe.done.filter((k) => k !== x.id); }),
+      }), x.name))));
+  }
+  $('#observe-hide').onclick = () => changeClass((c) => { if (c.observe) c.observe.hidden = true; });
+  $('#observe-open').onclick = () => openReport(current());
 
   $('#btn-pick').onclick = doPick;
   $('#btn-undo').onclick = () => undo();
@@ -459,6 +509,7 @@ export function initSeating({ core, change, openReport }) {
   return {
     render,
     current,
+    addClass,
     // What the beamer window shows: seats in class view, the picked name, absences.
     beamer() {
       const cls = current();
@@ -477,7 +528,8 @@ export function initSeating({ core, change, openReport }) {
       closeMenu();
       showResult('');
       $('#pick-note').textContent = '';
-      for (const id of ['#grid', '#unseated', '#stats tbody', '#class-select', '#st-activity', '#st-profile']) $(id).replaceChildren();
+      $('#observe').hidden = true;
+      for (const id of ['#grid', '#unseated', '#stats tbody', '#class-select', '#st-activity', '#st-profile', '#observe-list']) $(id).replaceChildren();
       $('#st-name').value = $('#names').value = '';
     },
   };

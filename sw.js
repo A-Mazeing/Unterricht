@@ -7,7 +7,7 @@ const FILES = [
   'js/app.js', 'js/core.js', 'js/crypto.js', 'js/drive.js', 'js/store.js',
   'js/seating.js', 'js/classroom.js', 'js/picker.js', 'js/report.js', 'js/dom.js',
   'js/plans.js', 'js/lesson.js', 'js/groups.js', 'js/ampel.js', 'js/beamer.js', 'beamer.html',
-  'js/grades.js', 'js/support.js', 'js/worktimer.js', 'js/theme.js', 'js/beamer-page.js',
+  'js/grades.js', 'js/support.js', 'js/worktimer.js', 'js/theme.js', 'js/beamer-page.js', 'js/planner.js',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

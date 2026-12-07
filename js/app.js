@@ -10,6 +10,7 @@ import { initAmpel, WORDS } from './ampel.js';
 import { initBeamer } from './beamer.js';
 import { initSupport } from './support.js';
 import { initWorkTimer } from './worktimer.js';
+import { initPlanner } from './planner.js';
 import * as G from './grades.js';
 import * as K from './classroom.js';
 import { LEVELS, LABELS, TITLES } from './picker.js';
@@ -65,6 +66,7 @@ function showApp() {
   followTimetable();
   clock();
   lesson.load();
+  planner.update();
 }
 
 // Data protection: dated entries older than the set months go when unlocking, after the sync so it
@@ -141,6 +143,7 @@ async function change(fn) {
   }
   render();
   status();
+  planner.update();
 }
 
 const support = initSupport({ core, change });
@@ -149,6 +152,7 @@ const seating = initSeating({ core, change, openReport: report.open });
 const render = () => seating.render();
 const lesson = initLesson({ core, currentClass: () => seating.current(), driveReady: () => driveOk });
 const groups = initGroups({ currentClass: () => seating.current() });
+const planner = initPlanner({ core, change, driveReady: () => driveOk, plansChanged: () => lesson.refresh() });
 
 const ampel = initAmpel({
   sensitivity: () => core.state?.settings.ampel ?? 5,
@@ -233,7 +237,7 @@ function renderTimetable(focus = null) {
       el('div', { className: 'tt-row' },
         el('select', { ariaLabel: 'Klasse', onchange: (ev) => save(e, { ...times(), cls: ev.target.value, room: null }) },
           ...(cls ? [] : [opt('', '– Klasse gelöscht –', true)]),
-          ...classes.map((c) => opt(c.id, c.name, c.id === e.cls))),
+          ...[...classes].sort(K.byName).map((c) => opt(c.id, c.name, c.id === e.cls))),
         el('button', { type: 'button', className: 'icon-only', title: 'Stunde entfernen', ariaLabel: 'Stunde entfernen', innerHTML: '<svg class="icon"><use href="#i-x"/></svg>',
           onclick: act(async () => {
             await change((s) => { s.settings.timetable = s.settings.timetable.filter((x) => x !== e); });
@@ -291,7 +295,7 @@ function status() {
   const el = $('#sync-status');
   let text = 'In Drive gesichert';
   let cls = 'ok';
-  if (!core.root) [text, cls] = ['Kein Drive-Ordner – Daten nur auf diesem Gerät', 'warn'];
+  if (!core.root) [text, cls] = ['Kein Drive-Ordner', 'warn']; // short, so the header stays one row; details in the title
   else if (!driveOk) [text, cls] = ['Drive-Zugriff nötig', 'warn'];
   else if (syncing) [text, cls] = ['Sichere …', ''];
   else if (syncError) [text, cls] = ['Backup-Problem', 'bad'];
@@ -299,6 +303,7 @@ function status() {
   else if (lastSync) text += ` ${lastSync.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
   el.textContent = text;
   el.className = cls;
+  el.title = core.root ? 'Backup-Details' : 'Daten nur auf diesem Gerät – klicken, um einen Drive-Ordner zu verbinden';
   $('#btn-allow').hidden = !core.root || driveOk;
 }
 
@@ -337,6 +342,7 @@ async function connectDrive(askUser) {
   status();
   await runSync();
   await lesson.refresh();
+  await planner.refresh();
 }
 
 $('#btn-allow').onclick = act(() => connectDrive(true));
@@ -356,6 +362,7 @@ async function lock() {
   seating.clear();
   report.clear();
   lesson.clear();
+  planner.clear();
   groups.clear();
   if (ampel.on) ampel.stop(); // the microphone is never left on while locked
   await showGate();
@@ -441,6 +448,7 @@ function renderPickSettings() {
   $('#fair-days').value = st.fairnessDays;
   $('#anim').checked = st.animation;
   $('#ampel-sens').value = st.ampel;
+  $('#observe-n').value = st.observe;
   $('#tags-text').value = G.tagsText(st.tags);
   $('#categories').value = st.categories.join('\n');
   $('#praise-cats').value = st.praise.join('\n');
@@ -470,9 +478,67 @@ $('#fair-days').onchange = act(async (e) => {
   await change((s) => { s.settings.fairnessDays = days; });
 });
 $('#anim').onchange = act((e) => change((s) => { s.settings.animation = e.target.checked; }));
+$('#observe-n').onchange = act(async (e) => {
+  const n = Math.max(0, Math.min(10, Math.round(Number(e.target.value)) || 0));
+  e.target.value = n;
+  await change((s) => { s.settings.observe = n; });
+});
+
+// ---------- classes (settings) ----------
+
+const clean = (t) => String(t).replace(/\s+/g, ' ').trim().slice(0, 40);
+const SUBJECTS = ['Biologie', 'Chemie', 'Deutsch', 'Englisch', 'Geschichte', 'Informatik', 'Mathematik', 'Physik'];
+
+function renderClasses() {
+  if (!core.unlocked) return;
+  const { classes, settings } = core.state;
+  const subjects = [...new Set(classes.map((c) => c.subject).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  $('#subjects').replaceChildren(...[...new Set([...subjects, ...SUBJECTS])].map((value) => el('option', { value })));
+  const save = (id, fn) => act(async () => {
+    await change((s) => { const c = s.classes.find((k) => k.id === id); if (c) fn(c); });
+    renderClasses();
+  })();
+  $('#class-list').replaceChildren(...[...classes].sort(K.byName).map((c) => {
+    const subject = el('input', {
+      value: c.subject, maxLength: 40, placeholder: 'Fach', ariaLabel: `Fach der Klasse ${c.name}`,
+      onchange: (e) => save(c.id, (k) => { k.subject = clean(e.target.value); }),
+    });
+    subject.setAttribute('list', 'subjects'); // read-only as a property
+    return el('li', {},
+      el('input', {
+        value: c.name, maxLength: 40, ariaLabel: 'Name der Klasse',
+        onchange: (e) => (clean(e.target.value) ? save(c.id, (k) => { k.name = clean(e.target.value); }) : renderClasses()),
+      }),
+      subject,
+      el('span', { className: 'muted small', textContent: `${c.students.length} Schüler` }),
+      el('button', {
+        type: 'button', className: 'danger', textContent: 'Löschen', onclick: act(async () => {
+          if (!await confirmed(`Klasse „${c.name}“ löschen?`, 'Alle Schüler, Ziehungen, Störungen und Ergebnisse dieser Klasse werden gelöscht. Ältere Stände bleiben im Drive-Backup.', 'Löschen', true)) return;
+          await change((s) => { s.classes = s.classes.filter((k) => k.id !== c.id); });
+          renderClasses();
+        }),
+      }));
+  }));
+  if (!classes.length) $('#class-list').append(el('li', { className: 'muted', textContent: 'Noch keine Klassen.' }));
+  $('#plan-subjects').replaceChildren(...(subjects.length
+    ? subjects.map((sub) => el('label', { className: 'check' },
+      el('input', {
+        type: 'checkbox', checked: !settings.noPlans.includes(sub),
+        onchange: act((e) => change((s) => { s.settings.noPlans = e.target.checked ? s.settings.noPlans.filter((x) => x !== sub) : [...new Set([...s.settings.noPlans, sub])]; })),
+      }), sub))
+    : [el('p', { className: 'muted', textContent: 'Trage zuerst oben bei den Klassen ein Fach ein.' })]));
+}
+
+$('#class-add').onclick = act(async () => {
+  const name = clean(await promptText('Neue Klasse', 'Name der Klasse, z. B. 7b') ?? '');
+  if (!name) return;
+  await seating.addClass(name);
+  renderClasses();
+  toast(`„${name}“ angelegt – nach „Fertig“ kannst du die Namen eintragen.`);
+});
 
 // A full page with one area at a time; the backup status in the header opens "Drive und Backup".
-let settingsPage = 'drive';
+let settingsPage = 'classes';
 function showSettingsPage(page) {
   settingsPage = page;
   for (const b of document.querySelectorAll('#settings-nav button')) b.setAttribute('aria-current', b.dataset.page === page ? 'page' : 'false');
@@ -488,6 +554,7 @@ $('#btn-settings').onclick = $('#sync-status').onclick = act(async (e) => {
   $('#lock-min').value = core.state.settings.lockAfterMin;
   $('#keep-months').value = core.state.settings.keepMonths;
   renderPickSettings();
+  renderClasses();
   renderTimetable();
   await renderDrive();
   $('#settings').showModal();
@@ -514,6 +581,7 @@ $('#drive-pick').onclick = act(async () => {
   await runSync();
   await renderDrive();
   lesson.refresh();
+  planner.refresh();
 });
 
 $('#drive-sync').onclick = act(async () => {

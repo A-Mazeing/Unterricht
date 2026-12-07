@@ -1,23 +1,44 @@
 // Pure data operations on one class. A seat is [row, col]; row 0 is the front row at the board.
+// blocked: grid cells without a seat ("r,c"), e.g. an aisle. sideways: the desk rows run from the
+// board to the back (computer rooms), so the students next to someone sit in front of and behind them.
 
-export const newClass = (name) => ({
-  id: crypto.randomUUID(), name, rows: 5, cols: 6, students: [], roomId: 'main', rooms: [{ id: 'main', name: 'Klassenraum' }], results: [],
+export const newClass = (name, subject = '') => ({
+  id: crypto.randomUUID(), name, subject, rows: 5, cols: 6, blocked: [], sideways: false, students: [], roomId: 'main',
+  rooms: [{ id: 'main', name: 'Klassenraum' }], results: [],
 });
+
+// Class lists everywhere in name order, "5a" before "10b".
+export const byName = (a, b) => a.name.localeCompare(b.name, 'de', { numeric: true, sensitivity: 'base' });
+
+export const isBlocked = (cls, seat) => cls.blocked.includes(seat.join());
+
+// A cell without a seat can't be given to anyone; whoever sat there loses the seat.
+export function toggleBlocked(cls, seat) {
+  const key = seat.join();
+  if (isBlocked(cls, seat)) cls.blocked = cls.blocked.filter((k) => k !== key);
+  else {
+    cls.blocked.push(key);
+    for (const s of cls.students) if (s.seat?.join() === key) s.seat = null;
+  }
+}
 
 // Adds students and seats them on free places, front rows first; the rest stay without a seat.
 export function addStudents(cls, names) {
-  const taken = new Set(cls.students.filter((s) => s.seat).map((s) => s.seat.join()));
+  const taken = new Set([...cls.students.filter((s) => s.seat).map((s) => s.seat.join()), ...cls.blocked]);
   const free = [];
   for (let r = 0; r < cls.rows; r++) for (let c = 0; c < cls.cols; c++) if (!taken.has(`${r},${c}`)) free.push([r, c]);
   for (const name of names) {
-    cls.students.push({ id: crypto.randomUUID(), name, activity: 0, seat: free.shift() ?? null, picks: [], disruptions: [], ratings: [], tags: [], nta: '', praise: [], absences: [] });
+    cls.students.push({
+      id: crypto.randomUUID(), name, activity: 0, seat: free.shift() ?? null, picks: [], disruptions: [], ratings: [], tags: [],
+      nta: '', rules: [], praise: [], absences: [], observed: [],
+    });
   }
 }
 
 // Moves a student to a seat (null = no seat). Whoever sits there swaps places.
 export function moveStudent(cls, id, seat) {
   const s = cls.students.find((x) => x.id === id);
-  if (!s) return;
+  if (!s || (seat && isBlocked(cls, seat))) return;
   const other = seat && cls.students.find((x) => x !== s && x.seat?.[0] === seat[0] && x.seat?.[1] === seat[1]);
   if (other) other.seat = s.seat;
   s.seat = seat;
@@ -28,6 +49,24 @@ export function resize(cls, rows, cols) {
   cls.rows = rows;
   cls.cols = cols;
   for (const s of cls.students) if (s.seat && (s.seat[0] >= rows || s.seat[1] >= cols)) s.seat = null;
+  cls.blocked = cls.blocked.filter((k) => { const [r, c] = k.split(',').map(Number); return r < rows && c < cols; });
+}
+
+// ---------- accommodations (Nachteilsausgleich) ----------
+// rules per student: 'noPick' = not called on at random, 'front' = rows 1–2, 'alone' = nobody right next to them.
+export const RULES = { noPick: 'Nicht zufällig drannehmen', front: 'Sitzt vorne (Reihe 1–2)', alone: 'Sitzt allein (niemand direkt daneben)' };
+
+// The seats right next to one (the same desk row), depending on how the desk rows run.
+export const besides = (cls, [r, c]) => (cls.sideways ? [[r - 1, c], [r + 1, c]] : [[r, c - 1], [r, c + 1]]);
+
+// What is wrong with a student's seat under their rules, as short texts.
+export function ruleProblems(cls, s) {
+  if (!s.seat) return [];
+  const out = [];
+  if (s.rules.includes('front') && s.seat[0] > 1) out.push('sitzt nicht in Reihe 1–2');
+  const taken = new Set(cls.students.filter((x) => x.seat && x !== s).map((x) => x.seat.join()));
+  if (s.rules.includes('alone') && besides(cls, s.seat).some((p) => taken.has(p.join()))) out.push('sitzt nicht allein');
+  return out;
 }
 
 // Absences are kept per student as days ('YYYY-MM-DD'); a click on the seat marks today.
@@ -75,7 +114,8 @@ export function countBy(items, key) {
 // A class can have several seat plans, e.g. classroom and lab. The active one lives in
 // rows/cols/student.seat, so all other code keeps working; rooms[] keeps the others' seats.
 const snapshot = (cls) => ({
-  rows: cls.rows, cols: cls.cols, seats: Object.fromEntries(cls.students.filter((s) => s.seat).map((s) => [s.id, [...s.seat]])),
+  rows: cls.rows, cols: cls.cols, blocked: [...cls.blocked], sideways: cls.sideways,
+  seats: Object.fromEntries(cls.students.filter((s) => s.seat).map((s) => [s.id, [...s.seat]])),
 });
 
 export function switchRoom(cls, id) {
@@ -85,6 +125,8 @@ export function switchRoom(cls, id) {
   cls.roomId = id;
   cls.rows = target.rows ?? cls.rows;
   cls.cols = target.cols ?? cls.cols;
+  cls.blocked = [...(target.blocked ?? [])];
+  cls.sideways = target.sideways ?? false;
   for (const s of cls.students) s.seat = target.seats?.[s.id] ? [...target.seats[s.id]] : null;
 }
 
@@ -119,44 +161,75 @@ export function prune(cls, ts, day, apply = true) {
     s.disruptions = keep(s.disruptions, (d) => d.ts >= ts);
     s.praise = keep(s.praise, (p) => p.ts >= ts);
     s.absences = keep(s.absences, (d) => d >= day);
+    s.observed = keep(s.observed, (t) => t >= ts);
   }
   return n;
 }
 
+// ---------- observation assignment ----------
+// At the start of a lesson the teacher gets n students to watch closely. Whoever was not watched
+// for the longest comes first; students with signs that need attention (focus) get a head start
+// of 10 days. absent: ids to leave out. Returns ids.
+export function chooseObserved(students, n, { now, focus = new Set(), absent = new Set(), random = Math.random }) {
+  const days = (s) => (s.observed.length ? Math.min(30, (now - s.observed.at(-1)) / 864e5) : 30);
+  return students.filter((s) => !absent.has(s.id))
+    .map((s) => [days(s) + (focus.has(s.id) ? 10 : 0) + random() * 3, s.id])
+    .sort((a, b) => b[0] - a[0]).slice(0, n).map(([, id]) => id);
+}
+
 // ---------- seat plan suggestion ----------
-// Swaps students among the seats in use (so the room layout stays) until students who often disrupt
-// no longer sit next to (weight 2) or in front of each other (weight 1) and those in `front` sit as far
-// forward as possible. Only swaps that make things better are made, so everyone else mostly stays.
+// Moves students between the seats of the room (free ones too, never cells without a seat) until
+// students who often disrupt no longer sit beside (weight 2) or in front of each other (weight 1),
+// those in `front` sit as far forward as possible and the accommodation rules hold ('front': rows 1–2,
+// 'alone': nobody beside). Only swaps that make things better are made, so everyone else stays.
 // trouble: Map id → weight (0 or missing = none). Returns Map id → new seat for those who move.
 export function suggestSeats(cls, { trouble = new Map(), front = new Set() }) {
-  const who = cls.students.filter((s) => s.seat);
-  const seats = who.map((s) => s.seat);
-  const t = (i) => trouble.get(who[i].id) ?? 0;
-  const near = (a, b) => (a[0] === b[0] && Math.abs(a[1] - b[1]) === 1 ? 2 : a[1] === b[1] && Math.abs(a[0] - b[0]) === 1 ? 1 : 0);
-  const cost = () => {
-    let c = 0;
-    for (let i = 0; i < who.length; i++) {
-      if (front.has(who[i].id)) c += seats[i][0];
-      for (let j = i + 1; j < who.length; j++) c += near(seats[i], seats[j]) * t(i) * t(j);
-    }
+  const seats = [];
+  for (let r = 0; r < cls.rows; r++) for (let c = 0; c < cls.cols; c++) if (!isBlocked(cls, [r, c])) seats.push([r, c]);
+  const index = new Map(seats.map((p, i) => [p.join(), i]));
+  const at = seats.map(() => null); // the student on each seat
+  for (const s of cls.students) if (s.seat && index.has(s.seat.join())) at[index.get(s.seat.join())] = s;
+  // Neighbours of each seat with their weight: 2 = beside (same desk row), 1 = in front or behind.
+  const nb = seats.map((p) => {
+    const other = cls.sideways ? [[p[0], p[1] - 1], [p[0], p[1] + 1]] : [[p[0] - 1, p[1]], [p[0] + 1, p[1]]];
+    return [...besides(cls, p).map((q) => [q, 2]), ...other.map((q) => [q, 1])]
+      .filter(([q]) => index.has(q.join())).map(([q, w]) => [index.get(q.join()), w]);
+  });
+  const t = (s) => trouble.get(s.id) ?? 0;
+  const has = (s, rule) => Number(Boolean(s.rules?.includes(rule)));
+  const own = (i) => {
+    const s = at[i];
+    if (!s) return 0;
+    return (front.has(s.id) ? seats[i][0] : 0) + 100 * has(s, 'front') * Math.max(0, seats[i][0] - 1);
+  };
+  const pair = (a, b, w) => (a && b ? w * t(a) * t(b) + (w === 2 ? 50 * (has(a, 'alone') + has(b, 'alone')) : 0) : 0);
+  // Everything that touches seats i and j; a pair i–j is counted once. Enough to compare a swap.
+  const around = (i, j) => {
+    let c = own(i) + own(j);
+    for (const [k, w] of nb[i]) c += pair(at[i], at[k], w);
+    for (const [k, w] of nb[j]) if (k !== i) c += pair(at[j], at[k], w);
     return c;
   };
-  const swap = (i, j) => { [who[i], who[j]] = [who[j], who[i]]; };
-  let best = cost();
-  for (let round = 0; round < 200; round++) { // steepest descent: the best swap each round
+  const swap = (i, j) => { [at[i], at[j]] = [at[j], at[i]]; };
+  for (let round = 0; round < 500; round++) { // steepest descent: the best swap each round
+    let best = 1e-9;
     let move = null;
-    for (let i = 0; i < who.length; i++) {
-      for (let j = i + 1; j < who.length; j++) {
+    for (let i = 0; i < seats.length; i++) {
+      for (let j = i + 1; j < seats.length; j++) {
+        if (!at[i] && !at[j]) continue;
+        const before = around(i, j);
         swap(i, j);
-        const c = cost();
-        if (c < best) [best, move] = [c, [i, j]];
+        const gain = before - around(i, j);
         swap(i, j);
+        if (gain > best) [best, move] = [gain, [i, j]];
       }
     }
     if (!move) break;
     swap(...move);
   }
-  return new Map(who.map((s, i) => [s.id, seats[i]]).filter(([id, seat]) => cls.students.find((s) => s.id === id).seat !== seat));
+  const moves = new Map();
+  at.forEach((s, i) => { if (s && s.seat.join() !== seats[i].join()) moves.set(s.id, seats[i]); });
+  return moves;
 }
 
 // ---------- quick rating ----------
