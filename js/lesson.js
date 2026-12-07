@@ -3,6 +3,8 @@
 // A PDF is shown by the browser's own viewer, one page per step.
 import * as D from './drive.js';
 import * as P from './plans.js';
+import * as K from './classroom.js';
+import { todaysPlan } from './planner.js';
 import { localDate } from './core.js';
 import { $, el, confirmed } from './dom.js';
 
@@ -24,7 +26,12 @@ export function initLesson({ core, currentClass, driveReady }) {
   let visible = localStorage.getItem('cockpit-plan') !== '0';
 
   const mine = (p) => P.sameClass(p.cls, currentClass()?.name);
-  const todays = () => plans.find((p) => mine(p) && p.date === localDate());
+  // Today's plan for the class; with plans in two subjects, the one of the lesson now (timetable).
+  const todays = () => {
+    const cls = currentClass();
+    const e = K.lessonAt(core.state?.settings.timetable ?? [], new Date());
+    return todaysPlan(plans, cls, e && e.cls === cls?.id ? K.lessonSubject(e, cls) : '', localDate());
+  };
   const save = () => core.savePlans(plans.filter((p) => !p.blob));
 
   async function show(plan) {
@@ -97,7 +104,7 @@ export function initLesson({ core, currentClass, driveReady }) {
 
   const help = () => [el('p', { className: 'muted', textContent: core.root
     ? 'Lege Verlaufspläne (.docx oder .pdf) in den Drive-Ordner „Verlaufspläne“. Heißt die Datei z. B. '
-      + '„2026-12-08_7b_Brüche.docx“, öffnet sie sich am 08.12. bei der Klasse 7b von selbst.'
+      + '„2026-12-08_7b_Physik_Brüche.docx“, öffnet sie sich am 08.12. in der Physikstunde der 7b von selbst (ohne Fach: in jeder Stunde der 7b).'
     : 'Öffne einen Verlaufsplan (.docx oder .pdf) mit „Öffnen …“. Mit einem Drive-Ordner (Einstellungen) kommen neue Pläne von selbst.' })];
 
   const nav = () => el('div', { className: 'row' },
@@ -218,6 +225,11 @@ export function initLesson({ core, currentClass, driveReady }) {
 
   return {
     refresh,
+    // A new lesson began (timetable): its plan, if the class stays the same but the subject changes.
+    follow() {
+      const t = todays();
+      if (t && t !== open?.plan) show(t);
+    },
     // For the beamer window: the phase title and the time left (or over).
     beamer() {
       const ph = open?.plan.phases?.[open.pos.index];

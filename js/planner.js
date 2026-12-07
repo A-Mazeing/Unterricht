@@ -21,20 +21,38 @@ const nowLocal = () => `${localDate()}T${new Date().toTimeString().slice(0, 5)}`
 export const planned = (subject, settings) => Boolean(subject) && !settings.noPlans.includes(subject);
 const anyPlanned = (state) => state.classes.some((c) => c.subjects.some((x) => planned(x, state.settings)));
 
-// "JJJJ-MM-TT_Klasse_Thema.ext" – with this name the lesson sidebar opens the plan on that day by itself.
+// "JJJJ-MM-TT_Klasse_Fach_Thema.ext" – with this name the lesson sidebar opens the plan in that lesson by itself.
+// The subject tells two lessons of a class on one day apart; older names without it still count for the class.
 const safe = (s) => s.replace(/[\\/:*?"<>|_]+/g, '-').replace(/\s+/g, ' ').trim();
-export function fileName(date, className, original) {
+const key = (s) => safe(s).toLowerCase().replace(/\s+/g, '');
+export function fileName(date, className, subject, original) {
   const dot = original.lastIndexOf('.');
   const base = (dot > 0 ? original.slice(0, dot) : original).replace(/^\d{4}-\d{2}-\d{2}_[^_]*_?/, '');
-  return `${date}_${safe(className)}_${safe(base) || 'Stunde'}${dot > 0 ? original.slice(dot).toLowerCase() : ''}`;
+  const parts = base.split('_');
+  const title = (parts.length > 1 && key(parts[0]) === key(subject) ? parts.slice(1) : parts).join('_');
+  return `${date}_${safe(className)}_${safe(subject)}_${safe(title) || 'Stunde'}${dot > 0 ? original.slice(dot).toLowerCase() : ''}`;
+}
+// The subject in a file name, if it is one of the class's subjects ('' for older names).
+export function fileSubject(name, cls) {
+  const part = /^\d{4}-\d{2}-\d{2}_[^_]+_([^_]+)_/.exec(name)?.[1];
+  return (part && cls?.subjects.find((x) => key(x) === key(part))) || '';
 }
 const matches = (name, l) => {
   const m = /^(\d{4}-\d{2}-\d{2})_([^_]+)_/.exec(name);
-  return m?.[1] === l.date && sameClass(m[2], safe(l.cls.name));
+  const subject = fileSubject(name, l.cls);
+  return m?.[1] === l.date && sameClass(m[2], safe(l.cls.name)) && (!subject || subject === l.subject);
 };
 
-// Lessons in subjects with plans from `from` on for `days` days, one per class and day.
-// shortcut: a double lesson (or two such lessons of one class on a day) shares one plan; split by time if needed.
+// Today's plan of a class for the lesson in `subject` ('' = no lesson now: any of today's plans).
+// plans: as read by plans.js ({ name, date, cls }).
+export function todaysPlan(plans, cls, subject, date) {
+  const list = plans.filter((p) => p.date === date && sameClass(p.cls, cls?.name));
+  if (!subject) return list[0] ?? null;
+  return list.find((p) => fileSubject(p.name, cls) === subject) ?? list.find((p) => !fileSubject(p.name, cls)) ?? null;
+}
+
+// Lessons in subjects with plans from `from` on for `days` days, one per class, subject and day.
+// shortcut: a double lesson (two lessons of one class in one subject on a day) shares one plan.
 export function lessons(state, from, days) {
   const out = [];
   for (let i = 0; i < days; i++) {
@@ -44,8 +62,8 @@ export function lessons(state, from, days) {
     for (const e of state.settings.timetable.filter((x) => x.day === day).sort((a, b) => a.from.localeCompare(b.from))) {
       const cls = state.classes.find((c) => c.id === e.cls);
       const subject = lessonSubject(e, cls);
-      if (!cls || !planned(subject, state.settings) || seen.has(cls.id)) continue;
-      seen.add(cls.id);
+      if (!cls || !planned(subject, state.settings) || seen.has(`${cls.id} ${subject}`)) continue;
+      seen.add(`${cls.id} ${subject}`);
       out.push({ date, from: e.from, cls, subject });
     }
   }
@@ -54,7 +72,7 @@ export function lessons(state, from, days) {
 
 // What is missing for a lesson ('plan', 'slides'), given the file names per folder.
 export const missing = (l, files) => Object.keys(FOLDERS).filter((k) => !files[k].some((n) => matches(n, l)));
-export const noticeKey = (l) => `plan:${l.date}:${l.cls.id}`;
+export const noticeKey = (l) => `plan:${l.date}:${l.cls.id}:${l.subject}`;
 
 // Google Calendar's "new event" page, filled in; it is saved in the calendar of whoever is signed in there.
 export function calendarUrl(text, due) {
@@ -178,7 +196,7 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
       : !core.root ? 'Verbinde zuerst einen Drive-Ordner (Einstellungen → Drive und Backup): dort liegen die Dateien in „Verlaufspläne“ und „Folien“.'
         : !driveReady() ? 'Erlaube zuerst oben den Drive-Zugriff.'
           : !ready ? 'Lese den Drive-Ordner …'
-            : 'Hochgeladene Dateien liegen im Drive-Ordner in „Verlaufspläne“ und „Folien“ und heißen z. B. „2026-12-08_7b_Thema.docx“; der Verlaufsplan öffnet sich an dem Tag von selbst.';
+            : 'Hochgeladene Dateien liegen im Drive-Ordner in „Verlaufspläne“ und „Folien“ und heißen z. B. „2026-12-08_7b_Physik_Thema.docx“; der Verlaufsplan öffnet sich in der Stunde von selbst.';
     $('#week-days').replaceChildren(...[0, 1, 2, 3, 4].map((i) => {
       const date = addDays(weekStart, i);
       return el('section', { className: `tt-day${date === localDate() ? ' today' : ''}` },
@@ -217,7 +235,7 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
     e.target.value = '';
     if (!file || !target || !core.unlocked) return;
     const { lesson, kind } = target;
-    const name = fileName(lesson.date, lesson.cls.name, file.name);
+    const name = fileName(lesson.date, lesson.cls.name, lesson.subject, file.name);
     try {
       if (files[kind].includes(name) && !await confirmed(`„${name}“ ersetzen?`, 'Im Drive-Ordner liegt schon eine Datei mit diesem Namen.', 'Ersetzen')) return;
       await D.saveFile(core.root, FOLDERS[kind], name, file);

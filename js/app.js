@@ -188,7 +188,7 @@ function followTimetable() {
   if (seating.current()?.id !== cls.id) {
     $('#class-select').value = cls.id;
     $('#class-select').dispatchEvent(new Event('change')); // same path as choosing by hand
-  }
+  } else lesson.follow();
 }
 setInterval(followTimetable, 30_000);
 

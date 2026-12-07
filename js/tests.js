@@ -795,8 +795,9 @@ await test('observation: longest not watched first, focus preferred, absent neve
 await test('week plans: dates, file names, missing plans and slides, calendar link', () => {
   assert(PL.monday('2026-12-10') === '2026-12-07' && PL.monday('2026-12-07') === '2026-12-07' && PL.monday('2026-12-13') === '2026-12-07', 'monday of the week');
   assert(PL.addDays('2026-12-31', 1) === '2027-01-01' && PL.addDays('2027-03-29', -1) === '2027-03-28', 'across the year and summer time');
-  assert(PL.fileName('2026-12-08', '7b', 'Brüche Einstieg.DOCX') === '2026-12-08_7b_Brüche Einstieg.docx', 'date, class, title');
-  assert(PL.fileName('2026-12-08', 'Ph_10', '2026-12-01_7b_Alt.pdf') === '2026-12-08_Ph-10_Alt.pdf', 'old prefix replaced, no underscore in the class');
+  assert(PL.fileName('2026-12-08', '7b', 'Physik', 'Brüche Einstieg.DOCX') === '2026-12-08_7b_Physik_Brüche Einstieg.docx', 'date, class, subject, title');
+  assert(PL.fileName('2026-12-08', 'Ph_10', 'Physik', '2026-12-01_7b_Alt.pdf') === '2026-12-08_Ph-10_Physik_Alt.pdf', 'old prefix replaced, no underscore in the class');
+  assert(PL.fileName('2026-12-08', '7b', 'Physik', '2026-12-01_7b_physik_Hebel_2.pptx') === '2026-12-08_7b_Physik_Hebel-2.pptx', 'old subject not doubled');
   const state = emptyState();
   const phy = K.newClass('7b', ['Physik']);
   const ma = K.newClass('8a', ['Mathematik']);
@@ -815,6 +816,24 @@ await test('week plans: dates, file names, missing plans and slides, calendar li
     `one per class and day; only lessons in subjects with plans: ${week.map((l) => l.cls.name)}`);
   assert(PL.missing(week[0], { plan: ['2026-12-08_7B_Brüche.docx', '2026-12-09_7b_x.docx'], slides: ['2026-12-08_8a_y.pptx'] }).join() === 'slides', 'plan there, slides missing');
   assert(PL.missing(week[0], { plan: [], slides: [] }).join() === 'plan,slides', 'both missing');
+
+  // A class with two subjects with plans on one day: each lesson needs its own files.
+  state.settings.noPlans = [];
+  state.settings.timetable = [
+    { day: 4, from: '08:00', to: '08:45', cls: both.id, subject: 'Mathematik' }, { day: 4, from: '10:00', to: '10:45', cls: both.id, subject: 'Physik' },
+    { day: 4, from: '10:50', to: '11:35', cls: both.id, subject: 'Physik' },
+  ];
+  const [ma4, ph4, more] = PL.lessons(state, '2026-12-10', 1);
+  assert(ma4.subject === 'Mathematik' && ph4.subject === 'Physik' && !more, 'two lessons, the double Physik lesson counts once');
+  assert(PL.noticeKey(ma4) !== PL.noticeKey(ph4), 'notices apart');
+  const files = { plan: ['2026-12-10_10a_Physik_Hebel.docx', '2026-12-10_10a_Optik.docx'], slides: ['2026-12-10_10a_mathematik_Brüche.pptx'] };
+  assert(PL.missing(ma4, files).join() === '' && PL.missing(ph4, files).join() === 'slides', 'files by subject; a name without subject counts for both');
+  assert(PL.fileSubject('2026-12-10_10a_Physik_Hebel.docx', both) === 'Physik' && PL.fileSubject('2026-12-10_10a_Optik_1.docx', both) === '', 'subject only if the class has it');
+  const plans = ['2026-12-10_10a_Mathematik_Brüche.docx', '2026-12-10_10a_Physik_Hebel.docx', '2026-12-09_10a_Physik_Alt.docx'].map(P.planMeta);
+  const pick = (subject, list = plans) => PL.todaysPlan(list, both, subject, '2026-12-10')?.name ?? null;
+  assert(pick('Physik') === '2026-12-10_10a_Physik_Hebel.docx' && pick('Mathematik') === '2026-12-10_10a_Mathematik_Brüche.docx', 'the plan of the lesson now');
+  assert(pick('') === '2026-12-10_10a_Mathematik_Brüche.docx', 'no lesson now: any plan of today');
+  assert(pick('Physik', plans.slice(0, 1)) === null && pick('Physik', [P.planMeta('2026-12-10_10a_Optik.docx')]) === '2026-12-10_10a_Optik.docx', 'never the other subject; old names still open');
   const url = new URL(PL.calendarUrl('iPad-Profile ausrollen', '2026-12-08T07:30'));
   assert(url.host === 'calendar.google.com' && url.searchParams.get('text') === 'iPad-Profile ausrollen', 'calendar page with the text');
   assert(url.searchParams.get('dates') === '20261208T073000/20261208T080000', `half an hour: ${url.searchParams.get('dates')}`);
