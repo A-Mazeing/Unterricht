@@ -73,6 +73,8 @@ export async function names(root, dir) {
 
 export const getFile = async (root, dir, name) => (await (await folder(root, dir)).getFileHandle(name)).getFile();
 
+export const removeFile = async (root, dir, name) => (await folder(root, dir)).removeEntry(name);
+
 export async function saveFile(root, dir, name, data) {
   const w = await (await (await folder(root, dir)).getFileHandle(name, { create: true })).createWritable();
   await w.write(data);

@@ -199,7 +199,7 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
       : !core.root ? 'Verbinde zuerst einen Drive-Ordner (Einstellungen → Drive und Backup): dort liegen die Dateien in „Verlaufspläne“ und „Folien“.'
         : !driveReady() ? 'Erlaube zuerst oben den Drive-Zugriff.'
           : !ready ? 'Lese den Drive-Ordner …'
-            : 'Hochgeladene Dateien liegen im Drive-Ordner in „Verlaufspläne“ und „Folien“ und heißen z. B. „2026-12-08_7b_Physik_Thema.docx“; der Verlaufsplan öffnet sich in der Stunde von selbst.';
+            : 'Hochgeladene Dateien liegen im Drive-Ordner in „Verlaufspläne“ und „Folien“ und heißen z. B. „2026-12-08_7b_Physik_Thema.docx“; der Verlaufsplan öffnet sich in der Stunde von selbst. × neben einer Datei löscht sie.';
     $('#week-days').replaceChildren(...[0, 1, 2, 3, 4].map((i) => {
       const date = addDays(weekStart, i);
       return el('section', { className: `tt-day${date === localDate() ? ' today' : ''}` },
@@ -210,7 +210,9 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
             const have = ready ? files[kind].filter((n) => matches(n, l)) : [];
             return el('div', { className: `wk-kind${ready && !have.length ? ' missing' : ''}` },
               el('span', { className: 'muted small', textContent: `${WHAT[kind]}${ready && !have.length ? ' fehlt' : ''}` }),
-              ...have.map((name) => el('button', { type: 'button', className: 'link', textContent: name.replace(/^[^_]*_[^_]*_/, ''), title: `${name} herunterladen`, onclick: () => fetchFile(kind, name) })),
+              ...have.map((name) => el('div', { className: 'wk-file' },
+                el('button', { type: 'button', className: 'link', textContent: name.replace(/^[^_]*_[^_]*_/, ''), title: `${name} herunterladen`, onclick: () => fetchFile(kind, name) }),
+                el('button', { type: 'button', className: 'icon-only wk-del', title: `${name} löschen`, ariaLabel: `${name} löschen`, innerHTML: '<svg class="icon"><use href="#i-x"/></svg>', onclick: () => removeFile(kind, name) }))),
               el('button', { type: 'button', textContent: have.length ? 'Ersetzen / weitere …' : 'Hochladen …', disabled: !ready, onclick: () => pick(l, kind) }));
           })))));
     }));
@@ -249,6 +251,18 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
       $('#week-msg').textContent = `Speichern im Drive-Ordner fehlgeschlagen: ${err.message}`;
     }
   };
+
+  async function removeFile(kind, name) {
+    if (!await confirmed(`„${name}“ löschen?`, `Die Datei wird aus dem Drive-Ordner „${FOLDERS[kind]}“ gelöscht.`, 'Löschen', true)) return;
+    try {
+      await D.removeFile(core.root, FOLDERS[kind], name);
+      toast(`Gelöscht: ${FOLDERS[kind]}/${name}`);
+      await refresh();
+      if (kind === 'plan') plansChanged();
+    } catch (err) {
+      $('#week-msg').textContent = `Löschen im Drive-Ordner fehlgeschlagen: ${err.message}`;
+    }
+  }
 
   async function fetchFile(kind, name) {
     try {

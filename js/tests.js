@@ -460,7 +460,7 @@ const PLAN = para('Verlaufsplan')
   );
 
 await test('plans: time column formats', () => {
-  const cases = [["5'", 5], ['ca. 10 Min.', 10], ['8:00 – 8:10', 10], ['7,5 min', 7.5], ['', null]];
+  const cases = [["5'", 5], ['ca. 10 Min.', 10], ['8:00 – 8:10', 10], ['7,5 min', 7.5], ['', null], ['10–15 min', 10]];
   for (const [t, want] of cases) assert(P.parseTime(t).minutes === want, `${t} → ${want}`);
   assert(P.parseTime('8.05').start === 485, 'single clock time is a start time');
 });
@@ -482,6 +482,10 @@ await test('plans: docx table becomes phases', async () => {
 await test('plans: start times only, headings, broken files', async () => {
   const times = await P.parseDocx(await docx(tbl(tr(tc('Uhrzeit'), tc('Phase')), tr(tc('8:00'), tc('A')), tr(tc('8:05'), tc('B')), tr(tc('8:20'), tc('C')))));
   assert(times.phases.map((p) => p.minutes).join() === '5,15,', 'minutes until the next start');
+  const marks = await P.parseDocx(await docx(tbl(tr(tc('Zeit'), tc('Phase')), tr(tc('vorher'), tc('A')), tr(tc('0–13'), tc('B')), tr(tc('13–16'), tc('C')), tr(tc('16 - 18'), tc('D')))));
+  assert(marks.phases.map((p) => p.minutes).join() === ',13,3,2' && !('from' in marks.phases[1]), `minutes of the lesson: ${marks.phases.map((p) => p.minutes)}`);
+  const rough = await P.parseDocx(await docx(tbl(tr(tc('Zeit'), tc('Phase')), tr(tc('10–15 min'), tc('A')), tr(tc('5–8 min'), tc('B')))));
+  assert(rough.phases.map((p) => p.minutes).join() === '10,5', 'ranges that do not follow on each other: rough lengths, the first number');
   const h = (t) => para(t, '<w:pStyle w:val="berschrift1"/>');
   const heads = await P.parseDocx(await docx(para('Vorab') + h('Einstieg') + para('a') + para('b') + h('Arbeit') + para('c')));
   assert(heads.phases.map((p) => p.title).join() === 'Verlaufsplan,Einstieg,Arbeit' && heads.note, 'phases from headings');
@@ -1133,6 +1137,8 @@ await test('drive: subfolders for plans and slides', async () => {
   assert((await D.names(drive, 'Folien')).join() === '2026-12-08_7b_A.pptx', 'saved; Office lock files left out');
   assert(await (await D.getFile(drive, 'Folien', '2026-12-08_7b_A.pptx')).text() === 'x', 'read back');
   assert(!(await D.names(drive, 'Verlaufspläne')).length && drive.dirs.has('Verlaufspläne'), 'empty folder created on first use');
+  await D.removeFile(drive, 'Folien', '2026-12-08_7b_A.pptx');
+  assert(!(await D.names(drive, 'Folien')).length, 'removed again');
 });
 
 document.getElementById('out').textContent =`${out.join('\n')}\n\n${failed ? `${failed} FEHLGESCHLAGEN` : 'ALLE TESTS OK'}`;

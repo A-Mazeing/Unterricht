@@ -355,6 +355,9 @@ header button.clock.ending:not(.due) { background: #ffffff2e; box-shadow: inset 
 .wk-kind.missing > span { color: var(--warn); font-weight: 650; }
 .wk-kind button.link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .wk-kind button:not(.link) { min-height: 2rem; padding: .2rem .6rem; font-size: .9rem; }
+.wk-file { display: flex; align-items: center; gap: .15rem; max-width: 100%; }
+.wk-file button.link { min-width: 0; }
+.wk-kind button.wk-del { min-height: 1.6rem; padding: 0 .3rem; flex-shrink: 0; border-color: transparent; background: transparent; }
 #backup-list li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .2rem 0; font-family: ui-monospace, monospace; font-size: .85rem; }
 .weights label { display: inline-grid; justify-items: center; font-weight: 700; }
 .weights input { width: 4.5rem; }

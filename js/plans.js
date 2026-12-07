@@ -74,11 +74,14 @@ const HEAD = /zeit|dauer|phase|schritt|inhalt|geschehen|verlauf|aktivität|sozia
 const TIME = /zeit|dauer|^min|^t$/i;
 const TITLE = /phase|schritt|abschnitt|stufe|artikulation/i;
 
-// "5 min", "5'", "ca. 10 Min." → minutes; "8:00–8:10" → minutes; "8.05" alone → a start time.
+// "5 min", "5'", "ca. 10 Min." → minutes; "8:00–8:10" → minutes; "8.05" alone → a start time;
+// "13–16" → a range (minutes 13 to 16 of the lesson, or "10–15 min" as a rough length; see fromTable).
 export function parseTime(text) {
   const clock = [...text.matchAll(/(\d{1,2})[:.](\d{2})/g)].map((m) => m[1] * 60 + Number(m[2]));
   if (clock.length >= 2) return { minutes: clock[1] - clock[0] };
   if (clock.length === 1) return { start: clock[0] };
+  const range = /(\d+)\s*[-–—]\s*(\d+)/.exec(text);
+  if (range) return { minutes: Number(range[1]), from: Number(range[1]), to: Number(range[2]) };
   const n = /\d+(?:[.,]\d+)?/.exec(text);
   return { minutes: n ? Number(n[0].replace(',', '.')) : null };
 }
@@ -112,6 +115,15 @@ function fromTable(rows) {
     let title = titleCol ? byHead.get(titleCol)?.replace(/\n+/g, ' – ') : '';
     title ||= (titleCol && phases.at(-1)?.title) || fields[0]?.[1].split('\n')[0].slice(0, 60) || '–';
     phases.push({ title, time, ...parseTime(time), fields });
+  }
+  // Ranges that follow on each other (or start at 0) are minutes of the lesson: "13–16" lasts 3 minutes.
+  // Otherwise "10–15 min" is a rough length and its first number counts.
+  const ranges = phases.filter((ph) => ph.from !== undefined);
+  const marks = ranges.some((ph, i) => ph.from === 0 || ph.from === ranges[i - 1]?.to);
+  for (const ph of ranges) {
+    if (marks) ph.minutes = ph.to - ph.from;
+    delete ph.from;
+    delete ph.to;
   }
   // Only start times given: each phase lasts until the next one starts.
   phases.forEach((ph, i) => {

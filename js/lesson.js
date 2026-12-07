@@ -11,7 +11,7 @@ import { $, el, confirmed } from './dom.js';
 const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 const dateDe = (d) => d.split('-').reverse().join('.');
 // Short organisational columns go in one line under the title, the rest as blocks.
-const META = /sozialform|aktionsform|methode|medien|material/i;
+const META = /sozialform|aktionsform|methode|medien|material|folie/i;
 const label = (p) => [p.date && dateDe(p.date), p.cls, p.title].filter(Boolean).join(' · ')
   + (p.kind === 'pdf' ? ' (PDF)' : '') + (p.error ? ' ⚠' : '');
 
