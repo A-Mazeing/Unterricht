@@ -1,5 +1,5 @@
-// Seat plan view. Lesson mode: Space picks a student, a click marks absent,
-// right-click / long press records praise, a disruption or bonus points.
+// Seat plan view. Lesson mode: Space picks a student, a click records praise, a disruption or bonus
+// points, right-click / long press marks absent.
 // Edit mode (teacher only): classes, students, seats, activity, statistics.
 import { localDate } from './core.js';
 import * as K from './classroom.js';
@@ -65,7 +65,7 @@ export function initSeating({ core, change, openReport }) {
     $('#btn-view .label').textContent = settings().view === 'teacher' ? 'Lehrersicht' : 'Klassensicht';
     $('#pick-hint').replaceChildren(...(editing
       ? ['Ziehen: Platz tauschen · Anklicken: Name, Aktivität, Tags · Leeren Platz anklicken: kein Sitzplatz (Gang)']
-      : [el('kbd', { textContent: 'Leertaste' }), ' ziehen · Klick: fehlt heute · Rechtsklick: Lob, Störung, iPad, Zusatzpunkte']));
+      : [el('kbd', { textContent: 'Leertaste' }), ' ziehen · Klick: Lob, Störung, iPad, Zusatzpunkte · Rechtsklick: fehlt heute']));
     // The accommodation of the picked student, for the teacher only: hidden while the screen may be projected.
     const picked = pickedId && cls.students.find((k) => k.id === pickedId);
     $('#pick-note').textContent = picked?.nta ? `ⓘ ${picked.nta}` : '';
@@ -144,11 +144,11 @@ export function initSeating({ core, change, openReport }) {
       if (today) b.append(el('span', { className: 'dbadge', textContent: today, title: 'Störungen heute' }));
       if (praised) b.append(el('span', { className: 'pbadge', textContent: `★${praised > 1 ? praised : ''}`, title: 'Lob heute' }));
       if (locked) b.append(el('span', { className: 'lbadge', textContent: '🔒', title: 'iPad vorne, gesperrt bis Stundenende' }));
-      b.title = `${isAbsent ? 'Fehlt heute – klicken: doch da' : 'Klicken: fehlt heute'} · Rechtsklick: Lob, Störung oder Zusatzpunkte`;
+      b.title = `Klicken: Lob, Störung, iPad oder Zusatzpunkte · Rechtsklick: ${isAbsent ? 'doch da (fehlt heute)' : 'fehlt heute'}`;
       b.ariaLabel = `${s.name}${isAbsent ? ', fehlt heute' : ''}${praised ? `, ${praised}-mal gelobt` : ''}${today ? `, ${today} Störungen heute` : ''}${locked ? ', iPad gesperrt' : ''}`;
-      b.onclick = () => changeClass((c) => K.toggleAbsent(c, s.id, localDate()));
+      b.onclick = () => openMenu(b, s.id);
       // contextmenu also fires on a long press on touch screens and on Shift+F10.
-      b.oncontextmenu = (e) => { e.preventDefault(); openMenu(b, s.id); };
+      b.oncontextmenu = (e) => { e.preventDefault(); changeClass((c) => K.toggleAbsent(c, s.id, localDate())); };
     }
     return b;
   }
