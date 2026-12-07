@@ -18,6 +18,7 @@ export const emptyState = () => ({
     discreet: false, // hides disruption marks, e.g. while the screen is projected
     categories: ['Reden', 'Handy', 'Material vergessen', 'Zu spät', 'Sonstiges'],
     praise: ['Gute Mitarbeit', 'Gute Idee', 'Hilfsbereit', 'Sorgfältig gearbeitet'],
+    bonusReasons: ['Gute Mitarbeit', 'Aufgabe vorgerechnet', 'Physik-Olympiade', 'Physik im Advent'], // "+n" at the end: n points
     timetable: [], // { day, from, to, cls, room, subject }
     subjects: ['Biologie', 'Chemie', 'Deutsch', 'Englisch', 'Geschichte', 'Informatik', 'Mathematik', 'Physik'], // to choose from
     ampel: 5, // noise light sensitivity 1–10

@@ -332,7 +332,7 @@ await test('migrate: data from an older version gets the new fields', () => {
   assert(s.settings.categories.length === 5 && s.settings.discreet === false, 'Etappe 2 settings');
   assert(c.roomId === 'main' && c.rooms.length === 1 && Array.isArray(c.students[0].ratings) && s.settings.timetable.length === 0, 'Etappe 4 fields');
   assert(c.results.length === 0 && c.students[0].tags.length === 0 && c.students[0].nta === '' && s.settings.tags.length === 7, 'results, tags, accommodation');
-  assert(c.students[0].praise.length === 0 && s.settings.praise.length === 4, 'praise');
+  assert(c.students[0].praise.length === 0 && s.settings.praise.length === 4 && s.settings.bonusReasons.length === 4, 'praise, bonus reasons');
   assert(s.settings.keepMonths === 12, 'retention');
   assert(s.reminders.length === 0 && c.subjects.length === 0 && c.blocked.length === 0 && c.sideways === false, 'reminders, subjects, no-seat cells');
   assert(s.settings.subjects.includes('Physik'), 'subjects to choose from');
@@ -822,6 +822,13 @@ await test('excel: bonus points (Zusatzpunkte) by week, used in a test', async (
   cls.results.push({ kind: 'lk', title: 'LK 1', date: '2026-12-03', max: 10, points: { [a.id]: 4 }, zp: { [a.id]: 2 } });
   const bo = G.bonus(cls, a);
   assert(bo.got === 3 && bo.used === 2 && bo.open === 1, 'collected, used, open');
+});
+
+await test('bonus points: reasons with their points', () => {
+  const r = (t) => { const x = G.bonusReason(t); return `${x.reason}|${x.pts}`; };
+  assert(r('Gute Mitarbeit') === 'Gute Mitarbeit|1' && r('Physik-Olympiade +3') === 'Physik-Olympiade|3', 'default 1, "+n" sets n');
+  assert(r(' Referat +0,5 ZP ') === 'Referat|0.5' && r('Aufgabe 3 vorgerechnet') === 'Aufgabe 3 vorgerechnet|1', 'decimal comma, a number inside stays text');
+  assert(r('Wettbewerb +0') === 'Wettbewerb|1' && r('Riesig +99') === 'Riesig|20', 'at least something, at most 20');
 });
 
 await test('grades: weighted standing, WÜ grade, bonus points', () => {

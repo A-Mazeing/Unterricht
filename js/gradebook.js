@@ -103,6 +103,14 @@ export function initGradebook({ core, change }) {
     const used = c.results.filter((r) => r.zp?.[s.id]).map((r) => el('li', { textContent: `${G.KINDS[r.kind]} „${r.title}“${r.date ? ` (${dateDe(r.date)})` : ''}: ${num(r.zp[s.id])} ZP` }));
     const tests = c.results.filter((r) => G.TESTS.includes(r.kind) && typeof r.points[s.id] === 'number' && r.max);
 
+    // Reasons from the settings to choose from; choosing one sets its points.
+    const reasons = core.state.settings.bonusReasons.map(G.bonusReason);
+    const reason = el('input', {
+      name: 'reason', type: 'text', maxLength: 80, placeholder: 'wofür? z. B. Gute Mitarbeit, Vortrag', ariaLabel: 'Wofür?',
+      oninput: (e) => { const r = reasons.find((x) => x.reason === e.target.value); if (r) e.target.form.elements.pts.value = r.pts; },
+    });
+    reason.setAttribute('list', `zp-reasons-${s.id}`); // read-only as a property
+
     const add = el('form', {
       className: 'zp-form',
       onsubmit: (e) => {
@@ -113,7 +121,7 @@ export function initGradebook({ core, change }) {
         update(s.id, (k, y) => { y.bonus.push({ date: localDate(), pts, reason: f.reason.value.replace(/\s+/g, ' ').trim() }); });
       },
     }, el('input', { name: 'pts', type: 'number', min: 0.5, max: 20, step: 0.5, value: 1, ariaLabel: 'Punkte' }),
-    el('input', { name: 'reason', type: 'text', maxLength: 80, placeholder: 'wofür? z. B. Zusatzaufgabe, Vortrag', ariaLabel: 'Wofür?' }),
+    reason, el('datalist', { id: `zp-reasons-${s.id}` }, ...reasons.map((r) => el('option', { value: r.reason }))),
     el('button', { textContent: 'Gutschreiben' }));
 
     const apply = tests.length ? el('form', {

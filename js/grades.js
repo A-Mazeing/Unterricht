@@ -324,6 +324,13 @@ export function bonus(cls, s) {
   return { got, used, open: Math.max(0, got - used) }; // ZP from an Excel test may have no entry where they were collected
 }
 
+// A reason for bonus points as typed in the settings or the menu: "Physik-Olympiade +3" → 3 points, without "+n" 1.
+export function bonusReason(line) {
+  const m = /^(.*?)\s*\+\s*(\d+(?:[.,]\d+)?)\s*(?:zp|punkte?)?$/i.exec(line.trim());
+  const pts = m ? Number(m[2].replace(',', '.')) : 1;
+  return { reason: (m ? m[1] : line).trim(), pts: pts > 0 ? Math.min(pts, 20) : 1 };
+}
+
 // "4 oder schlechter": such students are called on a bit more often, so they stay in view.
 export const WEAK_GRADE = 4;
 export const GRADE_BOOST = 1.5; // shortcut: fixed factor; make it a setting if it feels too strong or weak

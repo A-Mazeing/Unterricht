@@ -467,17 +467,19 @@ function renderPickSettings() {
   $('#tags-text').value = G.tagsText(st.tags);
   $('#categories').value = st.categories.join('\n');
   $('#praise-cats').value = st.praise.join('\n');
+  $('#bonus-cats').value = st.bonusReasons.join('\n');
 }
 
-// One menu entry per line, at most 8; key: 'categories' (disruptions) or 'praise'.
+// One menu entry per line, at most 8; key: 'categories' (disruptions), 'praise' or 'bonusReasons'.
 const menuList = (key, fallback) => act(async (e) => {
-  const items = [...new Set(e.target.value.split(/\r?\n/).map((c) => c.replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean))].slice(0, 8);
+  const items = [...new Set(e.target.value.split(/\r?\n/).map((c) => c.replace(/\s+/g, ' ').trim().slice(0, 40)).filter(Boolean))].slice(0, 8);
   if (!items.length) items.push(fallback);
   e.target.value = items.join('\n');
   await change((s) => { s.settings[key] = items; });
 });
 $('#categories').onchange = menuList('categories', 'Störung');
 $('#praise-cats').onchange = menuList('praise', 'Gut gemacht');
+$('#bonus-cats').onchange = menuList('bonusReasons', 'Gute Mitarbeit');
 
 $('#tags-text').onchange = act(async (e) => {
   const tags = G.parseTags(e.target.value);

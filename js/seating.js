@@ -1,14 +1,15 @@
 // Seat plan view. Lesson mode: Space picks a student, a click marks absent,
-// right-click / long press records praise or a disruption.
+// right-click / long press records praise, a disruption or bonus points.
 // Edit mode (teacher only): classes, students, seats, activity, statistics.
 import { localDate } from './core.js';
 import * as K from './classroom.js';
 import { pick, recentPicks, LEVELS, LABELS, TITLES } from './picker.js';
 import { $, el, toast, ask, confirmed, promptText } from './dom.js';
 import { profileEditor } from './support.js';
-import { profile, standing, WEAK_GRADE, GRADE_BOOST } from './grades.js';
+import { profile, standing, bonusReason, WEAK_GRADE, GRADE_BOOST } from './grades.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const pts = (n) => String(n).replace('.', ',');
 const clean = (t) => String(t).replace(/\s+/g, ' ').trim().slice(0, 40);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v)) || lo));
 const roomName = (cls) => cls.rooms.find((r) => r.id === cls.roomId)?.name ?? '';
@@ -63,8 +64,8 @@ export function initSeating({ core, change, openReport }) {
     $('#btn-edit').setAttribute('aria-pressed', editing);
     $('#btn-view .label').textContent = settings().view === 'teacher' ? 'Lehrersicht' : 'Klassensicht';
     $('#pick-hint').replaceChildren(...(editing
-      ? ['Bearbeiten: Schüler auf einen anderen Platz ziehen, anklicken für Name, Aktivität, Tags und Nachteilsausgleich. Leeren Platz anklicken: dort ist kein Sitzplatz (Gang).']
-      : [el('kbd', { textContent: 'Leertaste' }), ' zieht jemanden · Klick auf einen Platz: fehlt heute · Rechtsklick: Meldung, Lob oder Störung']));
+      ? ['Ziehen: Platz tauschen · Anklicken: Name, Aktivität, Tags · Leeren Platz anklicken: kein Sitzplatz (Gang)']
+      : [el('kbd', { textContent: 'Leertaste' }), ' ziehen · Klick: fehlt heute · Rechtsklick: Lob, Störung, Zusatzpunkte']));
     // The accommodation of the picked student, for the teacher only: hidden while the screen may be projected.
     const picked = pickedId && cls.students.find((k) => k.id === pickedId);
     $('#pick-note').textContent = picked?.nta ? `ⓘ ${picked.nta}` : '';
@@ -140,7 +141,7 @@ export function initSeating({ core, change, openReport }) {
       b.classList.toggle('picked', s.id === pickedId);
       if (today) b.append(el('span', { className: 'dbadge', textContent: today, title: 'Störungen heute' }));
       if (praised) b.append(el('span', { className: 'pbadge', textContent: `★${praised > 1 ? praised : ''}`, title: 'Lob heute' }));
-      b.title = `${isAbsent ? 'Fehlt heute – klicken: doch da' : 'Klicken: fehlt heute'} · Rechtsklick: Lob oder Störung`;
+      b.title = `${isAbsent ? 'Fehlt heute – klicken: doch da' : 'Klicken: fehlt heute'} · Rechtsklick: Lob, Störung oder Zusatzpunkte`;
       b.ariaLabel = `${s.name}${isAbsent ? ', fehlt heute' : ''}${praised ? `, ${praised}-mal gelobt` : ''}${today ? `, ${today} Störungen heute` : ''}`;
       b.onclick = () => changeClass((c) => K.toggleAbsent(c, s.id, localDate()));
       // contextmenu also fires on a long press on touch screens and on Shift+F10.
@@ -167,6 +168,13 @@ export function initSeating({ core, change, openReport }) {
       el('div', { className: 'menu-col' },
         el('p', { className: 'menu-title', textContent: 'Störung notieren' }),
         ...settings().categories.map((cat) => item(cat, () => record('disruption', studentId, cat)))),
+      el('div', { className: 'menu-col' },
+        el('p', { className: 'menu-title', textContent: 'Zusatzpunkte' }),
+        ...settings().bonusReasons.map(bonusReason).map((b) => item(`+${pts(b.pts)} ${b.reason}`, () => record('bonus', studentId, b))),
+        item('Andere …', async () => {
+          const text = (await promptText('Zusatzpunkte', 'Wofür? Mehr als 1 Punkt mit + am Ende, z. B. „Referat +2“', '', 80))?.replace(/\s+/g, ' ').trim();
+          if (text) record('bonus', studentId, bonusReason(text));
+        })),
     );
     menu.hidden = false;
     const r = anchor.getBoundingClientRect();
@@ -179,13 +187,18 @@ export function initSeating({ core, change, openReport }) {
   addEventListener('pointerdown', (e) => { if (!e.target.closest('#seat-menu')) closeMenu(); }, true);
   addEventListener('resize', closeMenu);
 
-  async function record(type, studentId, text) {
+  // what: the text, for bonus points { reason, pts }.
+  async function record(type, studentId, what) {
     const cls = current();
     const ts = Date.now();
     const action = { type, classId: cls.id, studentId, ts };
     lastAction = action;
-    await changeClass((c) => (type === 'praise' ? K.addPraise : K.addDisruption)(c, studentId, text, ts), cls.id);
-    toast(type === 'praise' ? 'Lob notiert' : 'Störung notiert', { label: 'Rückgängig', run: () => undo(action) });
+    await changeClass((c) => {
+      if (type === 'bonus') c.students.find((k) => k.id === studentId)?.bonus.push({ date: localDate(), pts: what.pts, reason: what.reason, ts });
+      else (type === 'praise' ? K.addPraise : K.addDisruption)(c, studentId, what, ts);
+    }, cls.id);
+    toast(type === 'bonus' ? `+${pts(what.pts)} ${what.pts === 1 ? 'Zusatzpunkt' : 'Zusatzpunkte'} notiert` : type === 'praise' ? 'Lob notiert' : 'Störung notiert',
+      { label: 'Rückgängig', run: () => undo(action) });
   }
 
   function renderEditor(cls) {
@@ -461,8 +474,9 @@ export function initSeating({ core, change, openReport }) {
       }
       if (s && type === 'disruption') K.removeDisruption(c, studentId, ts);
       if (s && type === 'praise') K.removePraise(c, studentId, ts);
+      if (s && type === 'bonus') s.bonus = s.bonus.filter((b) => b.ts !== ts);
     }, id);
-    toast({ pick: 'Ziehung', disruption: 'Störung', praise: 'Lob' }[type] + ' zurückgenommen');
+    toast({ pick: 'Ziehung', disruption: 'Störung', praise: 'Lob', bonus: 'Zusatzpunkte' }[type] + ' zurückgenommen');
   }
 
   // ---------- observation assignment ----------

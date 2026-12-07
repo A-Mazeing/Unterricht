@@ -97,7 +97,7 @@
 
     <div id="toolbar" class="toolbar">
       <button type="button" id="btn-pick" class="primary" title="Leertaste"><svg class="icon"><use href="#i-shuffle"/></svg><span>Schüler ziehen</span></button>
-      <button type="button" id="btn-undo" title="Letzte Ziehung, Lob oder Störung zurücknehmen (⌫)"><svg class="icon"><use href="#i-undo"/></svg><span class="label">Rückgängig</span></button>
+      <button type="button" id="btn-undo" title="Letzte Ziehung, Lob, Störung oder Zusatzpunkte zurücknehmen (⌫)"><svg class="icon"><use href="#i-undo"/></svg><span class="label">Rückgängig</span></button>
       <span class="spacer"></span>
       <div class="tool-group" role="group" aria-label="Werkzeuge">
         <button type="button" id="btn-timer" aria-pressed="false" title="Countdown für eine Arbeitsphase (Taste T)"><svg class="icon"><use href="#i-timer"/></svg><span class="label">Timer</span></button>
@@ -131,14 +131,6 @@
             <button type="button" id="wt-stop" class="icon-only" aria-label="Timer beenden" title="Timer beenden"><svg class="icon"><use href="#i-x"/></svg></button>
           </div>
         </div>
-        <aside id="observe" class="observe" aria-label="Beobachtungsauftrag" hidden>
-          <div class="observe-head">
-            <strong>Heute beobachten</strong>
-            <button type="button" id="observe-hide" class="icon-only" title="Für heute ausblenden" aria-label="Für heute ausblenden"><svg class="icon"><use href="#i-x"/></svg></button>
-          </div>
-          <ul id="observe-list"></ul>
-          <button type="button" id="observe-open" class="link">Auswertung öffnen</button>
-        </aside>
         <div class="pickbar">
           <p id="pick-hint" class="pick-hint"></p>
           <p id="pick-result" aria-live="polite" hidden></p>
@@ -156,17 +148,27 @@
         </div>
       </div>
 
-      <aside id="plan" class="plan card" aria-label="Verlaufsplan" hidden>
-        <div class="row">
-          <select id="plan-select" aria-label="Verlaufsplan wählen"></select>
-          <button type="button" id="plan-file" title="Verlaufsplan (.docx oder .pdf) öffnen">Öffnen …</button>
-          <button type="button" id="plan-refresh" class="icon-only" title="Drive-Ordner „Verlaufspläne“ neu einlesen" aria-label="Drive-Ordner neu einlesen"><svg class="icon"><use href="#i-refresh"/></svg></button>
-          <button type="button" id="plan-remove" hidden>Entfernen</button>
-          <input type="file" id="plan-input" accept=".docx,.pdf" hidden>
-        </div>
-        <p id="plan-msg" class="muted" aria-live="polite"></p>
-        <div id="plan-view"></div>
-      </aside>
+      <div class="side">
+        <aside id="observe" class="observe" aria-label="Beobachtungsauftrag" hidden>
+          <div class="observe-head">
+            <strong>Heute beobachten</strong>
+            <button type="button" id="observe-hide" class="icon-only" title="Für heute ausblenden" aria-label="Für heute ausblenden"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+          <ul id="observe-list"></ul>
+          <button type="button" id="observe-open" class="link">Auswertung öffnen</button>
+        </aside>
+        <aside id="plan" class="plan card" aria-label="Verlaufsplan" hidden>
+          <div class="row">
+            <select id="plan-select" aria-label="Verlaufsplan wählen"></select>
+            <button type="button" id="plan-file" title="Verlaufsplan (.docx oder .pdf) öffnen">Öffnen …</button>
+            <button type="button" id="plan-refresh" class="icon-only" title="Drive-Ordner „Verlaufspläne“ neu einlesen" aria-label="Drive-Ordner neu einlesen"><svg class="icon"><use href="#i-refresh"/></svg></button>
+            <button type="button" id="plan-remove" hidden>Entfernen</button>
+            <input type="file" id="plan-input" accept=".docx,.pdf" hidden>
+          </div>
+          <p id="plan-msg" class="muted" aria-live="polite"></p>
+          <div id="plan-view"></div>
+        </aside>
+      </div>
 
       <aside id="editor" class="card" hidden>
         <section>
@@ -176,18 +178,22 @@
             <label>Plätze pro Reihe <input id="grid-cols" type="number" min="1" max="14"></label>
           </div>
           <label class="check"><input type="checkbox" id="grid-sideways"> Tischreihen laufen von der Tafel nach hinten (z. B. Informatikraum): Nachbarn sitzen vor und hinter einem</label>
-          <p class="muted small">Klassen anlegen, umbenennen und löschen: Einstellungen → Klassen.</p>
-          <p id="room-info" class="label"></p>
-          <div class="row">
-            <button type="button" id="room-new" title="Weiterer Sitzplan für diese Klasse, z. B. Fachraum">Neuer Raum</button>
-            <button type="button" id="room-rename">Raum umbenennen</button>
-            <button type="button" id="room-delete" class="danger">Raum löschen</button>
-          </div>
-          <select id="room-copy" aria-label="Sitzplan in einen anderen Raum übertragen" title="Die ganze Sitzordnung samt Schülern in einen anderen Raum der Klasse übernehmen, z. B. bei einem Raumwechsel" hidden></select>
           <div class="row">
             <button type="button" id="btn-suggest" title="Störer auseinander, Schüler mit Fokus nach vorne"><svg class="icon"><use href="#i-wand"/></svg>Sitzplan-Vorschlag</button>
             <button type="button" id="btn-print"><svg class="icon"><use href="#i-print"/></svg>Sitzplan drucken</button>
           </div>
+          <p class="muted small">Klassen anlegen, umbenennen und löschen: Einstellungen → Klassen.</p>
+        </section>
+
+        <section>
+          <h2>Räume</h2>
+          <p id="room-info" class="label"></p>
+          <div class="row">
+            <button type="button" id="room-new" title="Weiterer Sitzplan für diese Klasse, z. B. Fachraum">Neu</button>
+            <button type="button" id="room-rename">Umbenennen</button>
+            <button type="button" id="room-delete" class="danger">Löschen</button>
+          </div>
+          <select id="room-copy" aria-label="Sitzplan in einen anderen Raum übertragen" title="Die ganze Sitzordnung samt Schülern in einen anderen Raum der Klasse übernehmen, z. B. bei einem Raumwechsel" hidden></select>
         </section>
 
         <section>
@@ -242,7 +248,7 @@
       <button type="button" data-page="timetable">Stundenplan</button>
       <button type="button" data-page="lesson">Unterricht</button>
       <button type="button" data-page="drive">Drive und Backup</button>
-      <button type="button" data-page="notes">Störungen, Lob, Tags</button>
+      <button type="button" data-page="notes">Störungen, Lob, ZP, Tags</button>
       <button type="button" data-page="security">Sicherheit</button>
       <button type="button" data-page="device">Dieses Gerät</button>
     </nav>
@@ -296,6 +302,12 @@
       <h3>Lob</h3>
       <label>Schnell-Lob im Rechtsklick-Menü – eins pro Zeile (höchstens 8). Eigene Notizen gehen dort über „Eigene Notiz …“.
         <textarea id="praise-cats" rows="4"></textarea></label>
+    </section>
+
+    <section data-page="notes">
+      <h3>Zusatzpunkte</h3>
+      <label>Begründungen im Rechtsklick-Menü – eine pro Zeile (höchstens 8). Mehr als 1 Punkt mit + am Ende, z. B. „Physik-Olympiade +3“. Andere gehen dort über „Andere …“; nachsehen und anwenden unter Auswertung → Noten.
+        <textarea id="bonus-cats" rows="4"></textarea></label>
     </section>
 
     <section data-page="notes">
@@ -584,9 +596,9 @@
     <dl class="keys">
       <dt><kbd>Leertaste</kbd></dt><dd>Schüler ziehen</dd>
       <dt><kbd>+</kbd> <kbd>o</kbd> <kbd>−</kbd></dt><dd>Antwort bewerten (direkt nach dem Ziehen)</dd>
-      <dt><kbd>⌫</kbd></dt><dd>Letzte Ziehung, Lob oder Störung zurücknehmen</dd>
+      <dt><kbd>⌫</kbd></dt><dd>Letzte Ziehung, Lob, Störung oder Zusatzpunkte zurücknehmen</dd>
       <dt>Klick auf Platz</dt><dd>Fehlt heute / doch da</dd>
-      <dt>Rechtsklick auf Platz</dt><dd>Hat sich gemeldet, Lob oder Störung notieren (Touch: lange drücken)</dd>
+      <dt>Rechtsklick auf Platz</dt><dd>Hat sich gemeldet, Lob, Störung oder Zusatzpunkte notieren (Touch: lange drücken)</dd>
       <dt><kbd>D</kbd></dt><dd>Diskret-Modus: Störungen und Hinweise ausblenden</dd>
       <dt><kbd>T</kbd></dt><dd>Timer für eine Arbeitsphase</dd>
       <dt><kbd>P</kbd></dt><dd>Verlaufsplan ein/aus</dd>
