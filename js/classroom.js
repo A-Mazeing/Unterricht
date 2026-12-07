@@ -2,8 +2,8 @@
 // blocked: grid cells without a seat ("r,c"), e.g. an aisle. sideways: the desk rows run from the
 // board to the back (computer rooms), so the students next to someone sit in front of and behind them.
 
-export const newClass = (name, subject = '') => ({
-  id: crypto.randomUUID(), name, subject, rows: 5, cols: 6, blocked: [], sideways: false, students: [], roomId: 'main',
+export const newClass = (name, subjects = []) => ({
+  id: crypto.randomUUID(), name, subjects, rows: 5, cols: 6, blocked: [], sideways: false, students: [], roomId: 'main',
   rooms: [{ id: 'main', name: 'Klassenraum' }], results: [],
 });
 
@@ -22,17 +22,43 @@ export function toggleBlocked(cls, seat) {
   }
 }
 
-// Adds students and seats them on free places, front rows first; the rest stay without a seat.
-export function addStudents(cls, names) {
+// Free seats, front rows first.
+function freeSeats(cls) {
   const taken = new Set([...cls.students.filter((s) => s.seat).map((s) => s.seat.join()), ...cls.blocked]);
   const free = [];
   for (let r = 0; r < cls.rows; r++) for (let c = 0; c < cls.cols; c++) if (!taken.has(`${r},${c}`)) free.push([r, c]);
+  return free;
+}
+
+// Adds students and seats them on free places, front rows first; the rest stay without a seat.
+export function addStudents(cls, names) {
+  const free = freeSeats(cls);
   for (const name of names) {
     cls.students.push({
       id: crypto.randomUUID(), name, activity: 0, seat: free.shift() ?? null, picks: [], disruptions: [], ratings: [], tags: [],
       nta: '', rules: [], praise: [], absences: [], observed: [],
     });
   }
+}
+
+// Moves a student with everything recorded about them (picks, answers, disruptions, praise, absences,
+// tags, accommodation, imported results) into another class, onto the first free seat there.
+export function moveToClass(from, to, id) {
+  const s = from.students.find((x) => x.id === id);
+  if (!s || from === to) return;
+  from.students = from.students.filter((x) => x !== s);
+  for (const r of from.rooms) delete r.seats?.[id];
+  if (from.observe) for (const k of ['ids', 'done']) from.observe[k] = from.observe[k].filter((x) => x !== id);
+  for (const r of from.results) {
+    if (!(id in r.points)) continue;
+    let mine = to.results.find((x) => x.kind === r.kind && x.title === r.title);
+    if (!mine) to.results.push(mine = { ...r, points: {} });
+    mine.points[id] = r.points[id];
+    delete r.points[id];
+  }
+  for (const d of s.disruptions) d.room = ''; // the old seats mean nothing in the new rooms (heatmap)
+  s.seat = freeSeats(to)[0] ?? null;
+  to.students.push(s);
 }
 
 // Moves a student to a seat (null = no seat). Whoever sits there swaps places.
@@ -267,6 +293,13 @@ export function makeGroups(students, size, mode, random = Math.random) {
 const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 // The timetable entry { day, from, to, cls, room } at a moment; a lesson counts from 5 minutes
 // before it starts, for setting up. day: 1 = Monday … 5 = Friday.
+// The subject of a timetable lesson; a class with a single subject needs none chosen.
+export const lessonSubject = (e, cls) => e.subject || (cls?.subjects.length === 1 ? cls.subjects[0] : '');
+
+// Another lesson of the class in that subject, with a room: its room (seat plan) is taken over.
+export const roomFor = (timetable, e, cls, subject) =>
+  timetable.find((x) => x !== e && x.cls === e.cls && x.room && lessonSubject(x, cls) === subject)?.room ?? null;
+
 export function lessonAt(entries, date) {
   const now = date.getHours() * 60 + date.getMinutes();
   return entries.find((e) => e.day === date.getDay() && minutes(e.from) - 5 <= now && now < minutes(e.to)) ?? null;

@@ -3,6 +3,7 @@
 import * as D from './drive.js';
 import { localDate } from './core.js';
 import { sameClass } from './plans.js';
+import { lessonSubject } from './classroom.js';
 import { $, el, toast, download, confirmed } from './dom.js';
 
 export const FOLDERS = { plan: 'Verlaufspläne', slides: 'Folien' };
@@ -16,8 +17,9 @@ export const monday = (date) => addDays(date, -((noon(date).getDay() + 6) % 7));
 const dayDe = (date) => noon(date).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
 const nowLocal = () => `${localDate()}T${new Date().toTimeString().slice(0, 5)}`;
 
-// Classes whose subject has plans and slides (Einstellungen → Klassen; a subject is on until switched off).
-export const planned = (cls, settings) => Boolean(cls.subject) && !settings.noPlans.includes(cls.subject);
+// Subjects with plans and slides (Einstellungen → Klassen; a subject is on until switched off).
+export const planned = (subject, settings) => Boolean(subject) && !settings.noPlans.includes(subject);
+const anyPlanned = (state) => state.classes.some((c) => c.subjects.some((x) => planned(x, state.settings)));
 
 // "JJJJ-MM-TT_Klasse_Thema.ext" – with this name the lesson sidebar opens the plan on that day by itself.
 const safe = (s) => s.replace(/[\\/:*?"<>|_]+/g, '-').replace(/\s+/g, ' ').trim();
@@ -31,8 +33,8 @@ const matches = (name, l) => {
   return m?.[1] === l.date && sameClass(m[2], safe(l.cls.name));
 };
 
-// Lessons with plans from `from` on for `days` days, one per class and day.
-// shortcut: a double lesson (or two lessons of one class on a day) shares one plan; split by time if needed.
+// Lessons in subjects with plans from `from` on for `days` days, one per class and day.
+// shortcut: a double lesson (or two such lessons of one class on a day) shares one plan; split by time if needed.
 export function lessons(state, from, days) {
   const out = [];
   for (let i = 0; i < days; i++) {
@@ -41,9 +43,10 @@ export function lessons(state, from, days) {
     const seen = new Set();
     for (const e of state.settings.timetable.filter((x) => x.day === day).sort((a, b) => a.from.localeCompare(b.from))) {
       const cls = state.classes.find((c) => c.id === e.cls);
-      if (!cls || !planned(cls, state.settings) || seen.has(cls.id)) continue;
+      const subject = lessonSubject(e, cls);
+      if (!cls || !planned(subject, state.settings) || seen.has(cls.id)) continue;
       seen.add(cls.id);
-      out.push({ date, from: e.from, cls });
+      out.push({ date, from: e.from, cls, subject });
     }
   }
   return out;
@@ -115,11 +118,10 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
 
   function renderTodo() {
     const nowAt = nowLocal();
-    const planClasses = st().classes.some((c) => planned(c, st().settings));
     $('#notices').replaceChildren(
-      ...(!files && planClasses ? [el('li', { className: 'muted', textContent: 'Ob Verlaufspläne oder Folien fehlen, prüft die App, sobald der Drive-Ordner verbunden ist.' })] : []),
+      ...(!files && anyPlanned(st()) ? [el('li', { className: 'muted', textContent: 'Ob Verlaufspläne oder Folien fehlen, prüft die App, sobald der Drive-Ordner verbunden ist.' })] : []),
       ...notices().map(({ l, miss }) => el('li', { className: 'notice' },
-        el('span', { textContent: `${dayDe(l.date)} ${l.from} · ${l.cls.name}: ${miss.map((k) => WHAT[k]).join(' und ')} fehl${miss.length > 1 ? 'en' : 't'}` }),
+        el('span', { textContent: `${dayDe(l.date)} ${l.from} · ${l.cls.name} ${l.subject}: ${miss.map((k) => WHAT[k]).join(' und ')} fehl${miss.length > 1 ? 'en' : 't'}` }),
         el('button', { type: 'button', textContent: 'Hochladen …', onclick: () => { $('#todo').close(); openWeek(l.date); } }),
         el('button', {
           type: 'button', className: 'icon-only', title: 'Hinweis ausblenden', ariaLabel: 'Hinweis ausblenden', innerHTML: '<svg class="icon"><use href="#i-x"/></svg>',
@@ -171,8 +173,8 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
     $('#week-range').textContent = `${noon(weekStart).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} – ${noon(end).toLocaleDateString('de-DE')}`;
     const week = lessons(st(), weekStart, 5);
     const ready = Boolean(files);
-    $('#week-msg').textContent = !st().classes.some((c) => planned(c, st().settings))
-      ? 'Trage in Einstellungen → Klassen bei den Klassen ein Fach ein; für die Fächer mit Häkchen bei „Verlaufspläne und Folien“ erscheinen hier die Stunden aus dem Stundenplan.'
+    $('#week-msg').textContent = !anyPlanned(st())
+      ? 'Wähle in Einstellungen → Klassen die Fächer der Klassen; für die Fächer mit Häkchen bei „Verlaufspläne und Folien“ erscheinen hier die Stunden aus dem Stundenplan.'
       : !core.root ? 'Verbinde zuerst einen Drive-Ordner (Einstellungen → Drive und Backup): dort liegen die Dateien in „Verlaufspläne“ und „Folien“.'
         : !driveReady() ? 'Erlaube zuerst oben den Drive-Zugriff.'
           : !ready ? 'Lese den Drive-Ordner …'
@@ -182,7 +184,7 @@ export function initPlanner({ core, change, driveReady, plansChanged }) {
       return el('section', { className: `tt-day${date === localDate() ? ' today' : ''}` },
         el('h4', { textContent: dayDe(date) }),
         el('ul', {}, ...week.filter((l) => l.date === date).map((l) => el('li', { className: 'tt-lesson' },
-          el('strong', { textContent: `${l.from} · ${l.cls.name}` }),
+          el('strong', { textContent: `${l.from} · ${l.cls.name} · ${l.subject}` }),
           ...Object.keys(FOLDERS).map((kind) => {
             const have = ready ? files[kind].filter((n) => matches(n, l)) : [];
             return el('div', { className: `wk-kind${ready && !have.length ? ' missing' : ''}` },

@@ -207,6 +207,10 @@ export function initSeating({ core, change, openReport }) {
       if (!$('#st-profile textarea:focus')) $('#st-profile').replaceChildren(...profileEditor(s, settings().tags, changeSelected));
       $('#st-unseat').disabled = !s.seat;
       $('#st-problems').textContent = K.ruleProblems(cls, s).map((x) => `⚠ ${x}`).join(' · ');
+      const others = core.state.classes.filter((c) => c !== cls).sort(K.byName);
+      $('#st-class').disabled = !others.length;
+      $('#st-class').replaceChildren(el('option', { value: '', textContent: others.length ? 'Klasse wählen …' : 'Keine andere Klasse' }),
+        ...others.map((c) => el('option', { value: c.id, textContent: c.name })));
     }
 
     const loose = cls.students.filter((x) => !x.seat);
@@ -268,8 +272,8 @@ export function initSeating({ core, change, openReport }) {
 
   // Classes are managed in the settings (Klassen); this button is only for the very first one.
   // A new class becomes the current one, in edit mode, so the names can go in right away.
-  function addClass(name, subject = '') {
-    const cls = K.newClass(name, subject);
+  function addClass(name) {
+    const cls = K.newClass(name);
     classId = cls.id;
     localStorage.setItem('cockpit-class', classId);
     editing = true;
@@ -344,6 +348,20 @@ export function initSeating({ core, change, openReport }) {
   $('#st-name').onchange = (e) => { const name = clean(e.target.value); if (name) changeSelected((x) => { x.name = name; }); };
   $('#st-move').onclick = () => { moving = !moving; render(); };
   $('#st-unseat').onclick = () => changeSelected((x) => { x.seat = null; });
+  $('#st-class').onchange = async (e) => {
+    const from = current();
+    const s = from?.students.find((x) => x.id === selectedId);
+    const to = core.state.classes.find((c) => c.id === e.target.value);
+    if (!s || !to) return;
+    selectedId = null;
+    moving = false;
+    await change((st) => {
+      const [a, b] = [from.id, to.id].map((id) => st.classes.find((c) => c.id === id));
+      if (a && b) K.moveToClass(a, b, s.id);
+    });
+    const seated = core.state.classes.find((c) => c.id === to.id)?.students.find((x) => x.id === s.id)?.seat;
+    toast(`${s.name} ist jetzt in der ${to.name}${seated ? '' : ' (noch ohne Platz)'}.`);
+  };
   $('#st-delete').onclick = async () => {
     const s = current().students.find((x) => x.id === selectedId);
     if (!s || !await confirmed(`„${s.name}“ löschen?`, 'Ziehungen, Störungen, Lob, Fehltage, Bewertungen, Ergebnisse und Tags dieser Person werden mitgelöscht.', 'Löschen', true)) return;

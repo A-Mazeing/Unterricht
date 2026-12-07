@@ -227,6 +227,8 @@ function renderTimetable(focus = null) {
   function lesson(e) {
     const cls = classes.find((c) => c.id === e.cls);
     const rooms = cls?.rooms ?? [];
+    const subjects = cls?.subjects ?? [];
+    const subject = K.lessonSubject(e, cls);
     const from = el('input', { type: 'time', value: e.from, ariaLabel: 'Beginn', required: true });
     const to = el('input', { type: 'time', value: e.to, ariaLabel: 'Ende', required: true });
     const err = el('p', { className: 'error small', role: 'alert' });
@@ -235,7 +237,7 @@ function renderTimetable(focus = null) {
     const card = el('li', { className: 'tt-lesson' },
       el('div', { className: 'tt-row' }, from, el('span', { textContent: '–' }), to),
       el('div', { className: 'tt-row' },
-        el('select', { ariaLabel: 'Klasse', onchange: (ev) => save(e, { ...times(), cls: ev.target.value, room: null }) },
+        el('select', { ariaLabel: 'Klasse', onchange: (ev) => save(e, { ...times(), cls: ev.target.value, room: null, subject: '' }) },
           ...(cls ? [] : [opt('', '– Klasse gelöscht –', true)]),
           ...[...classes].sort(K.byName).map((c) => opt(c.id, c.name, c.id === e.cls))),
         el('button', { type: 'button', className: 'icon-only', title: 'Stunde entfernen', ariaLabel: 'Stunde entfernen', innerHTML: '<svg class="icon"><use href="#i-x"/></svg>',
@@ -243,6 +245,14 @@ function renderTimetable(focus = null) {
             await change((s) => { s.settings.timetable = s.settings.timetable.filter((x) => x !== e); });
             renderTimetable();
           }) })),
+      // Several subjects: chosen per lesson; the room (seat plan) of the last lesson in that subject comes along.
+      el('select', {
+        ariaLabel: 'Fach', hidden: !subjects.length && !e.subject,
+        onchange: (ev) => save(e, (s) => ({ ...times(), subject: ev.target.value, room: K.roomFor(s.settings.timetable, e, cls, ev.target.value) ?? e.room })),
+      },
+      ...(subjects.length > 1 ? [opt('', 'Fach wählen …', !subject)] : []),
+      ...subjects.map((x) => opt(x, x, x === subject)),
+      ...(subject && !subjects.includes(subject) ? [opt(subject, `${subject} (nicht mehr bei der Klasse)`, true)] : [])),
       el('select', { ariaLabel: 'Raum', disabled: !cls, onchange: act(async (ev) => {
         if (ev.target.value !== 'new') return save(e, { ...times(), room: ev.target.value || null });
         const name = (await promptText('Neuer Raum', `Raum für ${cls.name}, z. B. Fachraum 2.13 – startet mit der jetzigen Sitzordnung`) ?? '').replace(/\s+/g, ' ').trim();
@@ -487,29 +497,30 @@ $('#observe-n').onchange = act(async (e) => {
 // ---------- classes (settings) ----------
 
 const clean = (t) => String(t).replace(/\s+/g, ' ').trim().slice(0, 40);
-const SUBJECTS = ['Biologie', 'Chemie', 'Deutsch', 'Englisch', 'Geschichte', 'Informatik', 'Mathematik', 'Physik'];
+const byText = (a, b) => a.localeCompare(b, 'de');
 
 function renderClasses() {
   if (!core.unlocked) return;
   const { classes, settings } = core.state;
-  const subjects = [...new Set(classes.map((c) => c.subject).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
-  $('#subjects').replaceChildren(...[...new Set([...subjects, ...SUBJECTS])].map((value) => el('option', { value })));
+  // The list from the settings plus subjects a class still has after they were taken off the list.
+  const subjects = [...new Set([...settings.subjects, ...classes.flatMap((c) => c.subjects)])].sort(byText);
+  if (document.activeElement !== $('#subjects-text')) $('#subjects-text').value = settings.subjects.join('\n');
   const save = (id, fn) => act(async () => {
     await change((s) => { const c = s.classes.find((k) => k.id === id); if (c) fn(c); });
     renderClasses();
   })();
   $('#class-list').replaceChildren(...[...classes].sort(K.byName).map((c) => {
-    const subject = el('input', {
-      value: c.subject, maxLength: 40, placeholder: 'Fach', ariaLabel: `Fach der Klasse ${c.name}`,
-      onchange: (e) => save(c.id, (k) => { k.subject = clean(e.target.value); }),
-    });
-    subject.setAttribute('list', 'subjects'); // read-only as a property
+    const chips = el('div', { className: 'chips', role: 'group', ariaLabel: `Fächer der Klasse ${c.name}` },
+      ...subjects.filter((x) => settings.subjects.includes(x) || c.subjects.includes(x)).map((x) => el('button', {
+        type: 'button', className: 'chip tone0', textContent: x, ariaPressed: String(c.subjects.includes(x)),
+        onclick: () => save(c.id, (k) => { k.subjects = k.subjects.includes(x) ? k.subjects.filter((y) => y !== x) : [...k.subjects, x].sort(byText); }),
+      })));
     return el('li', {},
       el('input', {
         value: c.name, maxLength: 40, ariaLabel: 'Name der Klasse',
         onchange: (e) => (clean(e.target.value) ? save(c.id, (k) => { k.name = clean(e.target.value); }) : renderClasses()),
       }),
-      subject,
+      chips,
       el('span', { className: 'muted small', textContent: `${c.students.length} Schüler` }),
       el('button', {
         type: 'button', className: 'danger', textContent: 'Löschen', onclick: act(async () => {
@@ -520,14 +531,23 @@ function renderClasses() {
       }));
   }));
   if (!classes.length) $('#class-list').append(el('li', { className: 'muted', textContent: 'Noch keine Klassen.' }));
-  $('#plan-subjects').replaceChildren(...(subjects.length
-    ? subjects.map((sub) => el('label', { className: 'check' },
+  // Only subjects some class has; a subject has plans until it is switched off here.
+  const used = [...new Set(classes.flatMap((c) => c.subjects))].sort(byText);
+  $('#plan-subjects').replaceChildren(...(used.length
+    ? used.map((sub) => el('label', { className: 'check' },
       el('input', {
         type: 'checkbox', checked: !settings.noPlans.includes(sub),
         onchange: act((e) => change((s) => { s.settings.noPlans = e.target.checked ? s.settings.noPlans.filter((x) => x !== sub) : [...new Set([...s.settings.noPlans, sub])]; })),
       }), sub))
-    : [el('p', { className: 'muted', textContent: 'Trage zuerst oben bei den Klassen ein Fach ein.' })]));
+    : [el('p', { className: 'muted', textContent: 'Wähle zuerst oben bei den Klassen ihre Fächer.' })]));
 }
+
+$('#subjects-text').onchange = act(async (e) => {
+  const list = [...new Set(e.target.value.split(/\r?\n/).map(clean).filter(Boolean))].slice(0, 30);
+  await change((s) => { s.settings.subjects = list; });
+  e.target.value = list.join('\n');
+  renderClasses();
+});
 
 $('#class-add').onclick = act(async () => {
   const name = clean(await promptText('Neue Klasse', 'Name der Klasse, z. B. 7b') ?? '');

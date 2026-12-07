@@ -16,7 +16,8 @@ export const emptyState = () => ({
     discreet: false, // hides disruption marks, e.g. while the screen is projected
     categories: ['Reden', 'Handy', 'Material vergessen', 'Zu spät', 'Sonstiges'],
     praise: ['Gute Mitarbeit', 'Gute Idee', 'Hilfsbereit', 'Sorgfältig gearbeitet'],
-    timetable: [], // { day, from, to, cls, room }
+    timetable: [], // { day, from, to, cls, room, subject }
+    subjects: ['Biologie', 'Chemie', 'Deutsch', 'Englisch', 'Geschichte', 'Informatik', 'Mathematik', 'Physik'], // to choose from
     ampel: 5, // noise light sensitivity 1–10
     observe: 3, // students to watch closely per lesson (0 = off)
     noPlans: [], // subjects without lesson plans and slides (no week slots, no "missing" notices)
@@ -34,7 +35,8 @@ export function migrate(s) {
   s.settings = { ...d, ...s.settings, weights: { ...d.weights, ...s.settings?.weights } };
   s.reminders ??= [];
   for (const c of s.classes) {
-    c.subject ??= ''; // Fach
+    c.subjects ??= c.subject ? [c.subject] : []; // Fächer; one text field in the version before
+    delete c.subject;
     c.blocked ??= []; // cells without a seat
     c.sideways ??= false;
     c.rows ??= 5;

@@ -209,6 +209,8 @@
             <button type="button" id="st-unseat">Vom Platz nehmen</button>
             <button type="button" id="st-delete" class="danger">Löschen</button>
           </div>
+          <label>In andere Klasse – mit allen Daten (Ziehungen, Störungen, Lob, Fehltage, Tags, Ergebnisse)
+            <select id="st-class"></select></label>
         </section>
 
         <section id="unseated-wrap">
@@ -247,14 +249,16 @@
 
     <section data-page="classes">
       <h3>Klassen</h3>
-      <p class="muted">Alphabetisch sortiert. Das Fach entscheidet, ob es Verlaufspläne und Folien gibt (unten), und ist der Anknüpfungspunkt für spätere Funktionen.</p>
+      <p class="muted">Alphabetisch sortiert. Fächer der Klasse anklicken – auch mehrere. Im Stundenplan bekommt dann jede Stunde ihr Fach.</p>
       <ul id="class-list" class="class-list"></ul>
-      <datalist id="subjects"></datalist>
       <button type="button" id="class-add">+ Neue Klasse</button>
     </section>
 
     <section data-page="classes">
-      <h3>Verlaufspläne und Folien</h3>
+      <h3>Fächer</h3>
+      <label>Fächer zur Auswahl – eins pro Zeile
+        <textarea id="subjects-text" rows="6"></textarea></label>
+      <h4>Verlaufspläne und Folien</h4>
       <p>Für diese Fächer planst du jede Stunde mit Verlaufsplan und Folien (oben → Woche). Fehlt etwas in den nächsten 7 Tagen, steht es bei den Erinnerungen.</p>
       <div id="plan-subjects"></div>
     </section>
@@ -302,6 +306,7 @@
     <section data-page="timetable">
       <h3>Stundenplan</h3>
       <p>Ab 5 Minuten vor Beginn wählt die App Klasse und Raum (Sitzplan) von selbst. Umschalten kannst du trotzdem jederzeit.
+        Hat eine Klasse mehrere Fächer, wählst du pro Stunde das Fach; der Raum der anderen Stunden in diesem Fach wird übernommen.
         Uhrzeiten werden gespeichert, sobald du die Stunde verlässt.</p>
       <div id="timetable" class="timetable"></div>
     </section>

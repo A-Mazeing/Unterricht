@@ -285,7 +285,8 @@ dialog.page .dialog-head { margin: 0; padding: .7rem 1.5rem; }
 menu { display: flex; flex-direction: row-reverse; gap: .5rem; justify-content: flex-start; flex-wrap: wrap; padding: 0; margin: 1.25rem 0 0; }
 #backup-list { list-style: none; padding: 0; max-height: 14rem; overflow: auto; }
 .class-list { list-style: none; padding: 0; margin: .5rem 0 1rem; display: grid; gap: .4rem; }
-.class-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 6rem auto; gap: .5rem; align-items: center; }
+.class-list li { display: grid; grid-template-columns: 8rem minmax(0, 1fr) 5.5rem auto; gap: .5rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid var(--line); }
+.class-list .chips button.chip { min-height: 1.8rem; padding: .05rem .55rem; }
 #plan-subjects label { margin: .3rem 0; }
 /* reminders and notices */
 header #btn-todo { position: relative; }
@@ -409,7 +410,8 @@ html:fullscreen #fullscreen { display: none; }
   .worktimer, .observe { position: static; margin-bottom: .5rem; }
   .observe { width: auto; }
   .stage:has(> .observe:not([hidden])) .pickbar { padding-right: 0; }
-  .class-list li { grid-template-columns: 1fr 1fr; }
+  .class-list li { grid-template-columns: 1fr auto auto; }
+  .class-list .chips { grid-column: 1 / -1; order: 1; }
   #editor { width: 100%; position: static; max-height: none; }
   .plan { width: 100%; max-width: none; resize: none; position: static; max-height: none; }
   .report-body, .detail-grid { grid-template-columns: 1fr; }

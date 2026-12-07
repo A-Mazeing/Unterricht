@@ -333,7 +333,10 @@ await test('migrate: data from an older version gets the new fields', () => {
   assert(c.results.length === 0 && c.students[0].tags.length === 0 && c.students[0].nta === '' && s.settings.tags.length === 7, 'results, tags, accommodation');
   assert(c.students[0].praise.length === 0 && s.settings.praise.length === 4, 'praise');
   assert(s.settings.keepMonths === 12, 'retention');
-  assert(s.reminders.length === 0 && c.subject === '' && c.blocked.length === 0 && c.sideways === false, 'reminders, subject, no-seat cells');
+  assert(s.reminders.length === 0 && c.subjects.length === 0 && c.blocked.length === 0 && c.sideways === false, 'reminders, subjects, no-seat cells');
+  assert(s.settings.subjects.includes('Physik'), 'subjects to choose from');
+  const one = migrate({ classes: [{ id: 'k', name: '7b', subject: 'Physik', students: [] }], settings: {} }).classes[0];
+  assert(one.subjects.join() === 'Physik' && !('subject' in one), 'the one subject of the version before becomes a list');
   assert(c.students[0].rules.length === 0 && c.students[0].observed.length === 0, 'accommodation rules, observations');
   assert(s.settings.observe === 3 && s.settings.noPlans.length === 0 && s.settings.dismissed.length === 0, 'observation count, plan subjects, notices');
   const old = migrate({ classes: [{ id: 'k', name: '7b', absent: { date: '2026-12-01', ids: ['x'] }, students: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }], settings: {} });
@@ -795,22 +798,63 @@ await test('week plans: dates, file names, missing plans and slides, calendar li
   assert(PL.fileName('2026-12-08', '7b', 'Brüche Einstieg.DOCX') === '2026-12-08_7b_Brüche Einstieg.docx', 'date, class, title');
   assert(PL.fileName('2026-12-08', 'Ph_10', '2026-12-01_7b_Alt.pdf') === '2026-12-08_Ph-10_Alt.pdf', 'old prefix replaced, no underscore in the class');
   const state = emptyState();
-  const phy = K.newClass('7b', 'Physik');
-  const ma = K.newClass('8a', 'Mathematik');
+  const phy = K.newClass('7b', ['Physik']);
+  const ma = K.newClass('8a', ['Mathematik']);
   const none = K.newClass('9c');
-  state.classes.push(phy, ma, none);
+  const both = K.newClass('10a', ['Mathematik', 'Physik']);
+  state.classes.push(phy, ma, none, both);
   state.settings.noPlans = ['Mathematik'];
   state.settings.timetable = [
     { day: 2, from: '08:50', to: '09:35', cls: phy.id }, { day: 2, from: '08:00', to: '08:45', cls: phy.id },
     { day: 2, from: '10:00', to: '10:45', cls: ma.id }, { day: 3, from: '08:00', to: '08:45', cls: none.id },
+    { day: 4, from: '08:00', to: '08:45', cls: both.id, subject: 'Mathematik' }, { day: 4, from: '09:00', to: '09:45', cls: both.id },
+    { day: 5, from: '10:00', to: '10:45', cls: both.id, subject: 'Physik' },
   ];
   const week = PL.lessons(state, '2026-12-07', 5);
-  assert(week.length === 1 && week[0].date === '2026-12-08' && week[0].from === '08:00' && week[0].cls === phy, 'one per class and day; only subjects with plans');
+  assert(week.map((l) => `${l.date} ${l.from} ${l.cls.name} ${l.subject}`).join() === '2026-12-08 08:00 7b Physik,2026-12-11 10:00 10a Physik',
+    `one per class and day; only lessons in subjects with plans: ${week.map((l) => l.cls.name)}`);
   assert(PL.missing(week[0], { plan: ['2026-12-08_7B_Brüche.docx', '2026-12-09_7b_x.docx'], slides: ['2026-12-08_8a_y.pptx'] }).join() === 'slides', 'plan there, slides missing');
   assert(PL.missing(week[0], { plan: [], slides: [] }).join() === 'plan,slides', 'both missing');
   const url = new URL(PL.calendarUrl('iPad-Profile ausrollen', '2026-12-08T07:30'));
   assert(url.host === 'calendar.google.com' && url.searchParams.get('text') === 'iPad-Profile ausrollen', 'calendar page with the text');
   assert(url.searchParams.get('dates') === '20261208T073000/20261208T080000', `half an hour: ${url.searchParams.get('dates')}`);
+});
+
+await test('timetable: subject per lesson, its room comes along', () => {
+  const cls = K.newClass('10a', ['Mathematik', 'Physik']);
+  const single = K.newClass('7b', ['Physik']);
+  const tt = [
+    { day: 1, from: '08:00', to: '08:45', cls: cls.id, room: 'lab', subject: 'Physik' },
+    { day: 2, from: '08:00', to: '08:45', cls: cls.id, room: null, subject: '' },
+    { day: 3, from: '08:00', to: '08:45', cls: single.id, room: 'r2' },
+  ];
+  assert(K.lessonSubject(tt[0], cls) === 'Physik' && K.lessonSubject(tt[1], cls) === '' && K.lessonSubject(tt[2], single) === 'Physik', 'chosen, open, the only one');
+  assert(K.roomFor(tt, tt[1], cls, 'Physik') === 'lab' && K.roomFor(tt, tt[1], cls, 'Mathematik') === null, 'the room of the other Physik lesson');
+  assert(K.roomFor(tt, tt[0], cls, 'Physik') === null, 'not its own room');
+});
+
+await test('students move to another class with all their data', () => {
+  const a = { ...K.newClass('7b'), rows: 1, cols: 2 };
+  const b = { ...K.newClass('8a'), rows: 1, cols: 2 };
+  K.addStudents(a, ['Anna', 'Ben']);
+  K.addStudents(b, ['Cem']);
+  const [anna, ben] = a.students;
+  anna.picks = [1, 2];
+  anna.rules = ['front'];
+  K.addDisruption(a, anna.id, 'Reden', 3);
+  a.results = [{ kind: 'wue', title: 'WÜ 1', max: 10, points: { [anna.id]: 7, [ben.id]: 5 } }, { kind: 'note', title: 'HJ', date: '2026-02-01', points: { [anna.id]: 4 } }];
+  b.results = [{ kind: 'wue', title: 'WÜ 1', max: 12, points: {} }];
+  a.rooms[0].seats = { [anna.id]: [0, 0] };
+  a.observe = { day: '2026-12-07', ids: [anna.id, ben.id], done: [anna.id], hidden: false };
+  K.moveToClass(a, b, anna.id);
+  assert(a.students.length === 1 && b.students.at(-1) === anna, 'moved');
+  assert(anna.picks.length === 2 && anna.rules.join() === 'front' && anna.disruptions.length === 1, 'picks, accommodation, disruptions along');
+  assert(anna.seat?.join() === '0,1' && anna.disruptions[0].room === '', 'free seat in the new class; old seats out of the heatmap');
+  assert(b.results[0].points[anna.id] === 7 && G.latestGrade(b.results, anna.id) === 4 && b.results.length === 2, 'results joined by title or added');
+  assert(!(anna.id in a.results[0].points) && a.results[0].points[ben.id] === 5, 'gone from the old class, the others stay');
+  assert(!(anna.id in a.rooms[0].seats) && a.observe.ids.join() === ben.id && !a.observe.done.length, 'old rooms and observation list cleaned');
+  K.moveToClass(b, a, anna.id);
+  assert(a.students.length === 2 && anna.seat?.join() === '0,0', 'and back');
 });
 
 await test('drive: subfolders for plans and slides', async () => {
