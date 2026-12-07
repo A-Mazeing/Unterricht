@@ -90,7 +90,7 @@ header select option { color: var(--text); background: var(--card); }
 
 .toolbar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; padding: .5rem 1rem; background: var(--card); border-bottom: 1px solid var(--line); box-shadow: var(--shadow-sm); position: relative; z-index: 2; }
 .tool-group { display: flex; gap: .2rem; padding-left: .5rem; border-left: 1px solid var(--line); }
-.tool-group button { border-color: transparent; background: transparent; padding-inline: .6rem; }
+.tool-group button { border-color: transparent; background: transparent; padding-inline: .4rem; } /* .4rem: all three groups stay in one row at 1366 px */
 .tool-group button:hover:not(:disabled) { background: var(--card-2); border-color: var(--line); }
 .tool-group button[aria-pressed="true"] { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand); }
 #btn-pick { padding-inline: 1.1rem; font-weight: 600; }
@@ -150,6 +150,7 @@ button.seat.occupied:hover { border-color: var(--brand-line); box-shadow: var(--
 .rules label { margin: .15rem 0; }
 .pbadge { position: absolute; top: -.5rem; left: -.4rem; min-width: 1.4rem; padding: 0 .3rem; border-radius: 999px; background: var(--ok-bg); color: #fff; font-size: .8rem; font-weight: 700; line-height: 1.4rem; box-shadow: 0 0 0 2px var(--card); }
 .dbadge { position: absolute; top: -.5rem; right: -.4rem; min-width: 1.4rem; padding: 0 .3rem; border-radius: 999px; background: var(--bad-bg); color: #fff; font-size: .8rem; font-weight: 700; line-height: 1.4rem; box-shadow: 0 0 0 2px var(--card); }
+.lbadge { position: absolute; bottom: -.45rem; right: -.4rem; font-size: .85rem; line-height: 1; }
 
 @keyframes pop { from { transform: scale(.94); } 60% { transform: scale(1.1); } to { transform: scale(1.07); } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -312,7 +313,23 @@ header #btn-todo { position: relative; }
 .table-scroll { overflow-x: auto; }
 #grades-table th, #grades-table td.g { text-align: center; white-space: nowrap; }
 #grades-table th small { display: block; font-weight: 400; text-transform: none; letter-spacing: 0; }
-#grades-table td.weak { color: var(--bad); font-weight: 700; }
+#grades-table td.weak, #wue-table td.weak { color: var(--bad); font-weight: 700; }
+#grades-table td.low { color: var(--bad); }
+#grades-table tfoot th, #grades-table tfoot td, #wue-table tfoot th, #wue-table tfoot td { border-top: 2px solid var(--line); border-bottom: none; font-weight: 700; text-align: center; }
+#grades-table tfoot th, #wue-table tfoot th { text-align: left; text-transform: none; letter-spacing: 0; font-size: .9rem; color: var(--text); }
+.grade-settings { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+#grades-key input { width: 4.2rem; }
+#grades-subject { font-weight: 600; }
+.wue-calc { margin-top: 1.5rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+.wue-calc h3 { margin: .25rem 1rem .25rem 0; font-size: 1.05rem; }
+#wue-table th, #wue-table td.g { text-align: center; white-space: nowrap; }
+#wue-table th small { display: block; font-weight: 400; text-transform: none; letter-spacing: 0; }
+#wue-table th:first-child, #wue-table td:first-child { position: sticky; left: 0; z-index: 1; background: var(--card); text-align: left; white-space: nowrap; }
+#wue-table td { padding: .2rem .3rem; }
+.wue-cell { width: 4.2rem; padding: .3rem .4rem; text-align: right; }
+.wue-max { display: flex; align-items: center; justify-content: center; gap: .25rem; margin: .2rem 0; font-weight: 400; text-transform: none; }
+.wue-max input { width: 3.8rem; padding: .2rem .35rem; }
+#wue-table td.must { color: var(--warn); font-weight: 600; }
 #grades-table .detail > td { background: var(--card-2); }
 .zp-form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .5rem; }
 .zp-form input[type=number] { width: 4rem; }
@@ -321,6 +338,7 @@ header #btn-todo { position: relative; }
 /* after the lesson */
 header button.clock { border-color: transparent; }
 header button.clock.due { background: var(--accent); color: #18212c; }
+header button.clock.ending:not(.due) { background: #ffffff2e; box-shadow: inset 0 -2px 0 var(--accent); }
 .review-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; }
 .review-body h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .review-body h3:first-child { margin-top: 0; }
@@ -390,6 +408,8 @@ header button.clock.due { background: var(--accent); color: #18212c; }
 .tt-lesson > select { width: 100%; min-width: 0; padding: .35rem; }
 .tt-day > button { margin-top: auto; border-style: dashed; color: var(--brand); }
 #group-size { width: 4.5rem; }
+#wuedraw-list { margin-top: .75rem; }
+.draw-result { font-size: 1.3rem; margin: 1rem 0 0; }
 .groups { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 1rem; font-size: 1.2rem; }
 .group { padding: .5rem 1rem; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: var(--shadow-sm); }
 .group h3 { margin: .2rem 0 .4rem; color: var(--brand); }
@@ -425,7 +445,7 @@ html:fullscreen #fullscreen { display: none; }
   .seat { border: 1px solid #000 !important; background: #fff !important; color: #000 !important; box-shadow: none !important; transform: none !important; outline: none !important; animation: none !important; }
   .seat .name { text-decoration: none !important; }
   .seat.empty { border-color: transparent !important; }
-  .badge, .dbadge, .pbadge, .nta-mark { display: none !important; }
+  .badge, .dbadge, .pbadge, .lbadge, .nta-mark { display: none !important; }
   .front { background: #fff; color: #000; border: 1px solid #000; box-shadow: none; }
 }
 

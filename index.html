@@ -102,6 +102,7 @@
       <div class="tool-group" role="group" aria-label="Werkzeuge">
         <button type="button" id="btn-timer" aria-pressed="false" title="Countdown für eine Arbeitsphase (Taste T)"><svg class="icon"><use href="#i-timer"/></svg><span class="label">Timer</span></button>
         <button type="button" id="btn-groups" title="Gruppen bilden"><svg class="icon"><use href="#i-users"/></svg><span class="label">Gruppen</span></button>
+        <button type="button" id="btn-wue" title="WÜ-Ziehung unter denen, die sich melden"><svg class="icon"><use href="#i-wand"/></svg><span class="label">WÜ</span></button>
         <button type="button" id="btn-ampel" aria-pressed="false" title="Lautstärke-Ampel über das Mikrofon (nichts wird aufgenommen)"><svg class="icon"><use href="#i-mic"/></svg><span class="label">Ampel</span></button>
         <button type="button" id="btn-beamer" title="Zweites Fenster für den Beamer öffnen"><svg class="icon"><use href="#i-monitor"/></svg><span class="label">Beamer</span></button>
       </div>
@@ -296,6 +297,8 @@
       <h3>Störungen</h3>
       <label>Kategorien – eine pro Zeile (höchstens 8)
         <textarea id="categories" rows="5"></textarea></label>
+      <p class="muted small">„iPad-Verstoß“ und „Ermahnung: Unruhe“ stehen immer im Menü. Der 2. in einer Stunde legt eine Erinnerung für den beste.schule-Eintrag an
+        (beim iPad: es kommt nach vorne und ist bis Stundenende gesperrt, 🔒 am Platz). Ab dem 3. Eintrag kommen Erinnerungen an ein Gespräch und, nach deinem Ermessen, eine E-Mail an die Eltern.</p>
     </section>
 
     <section data-page="notes">
@@ -321,6 +324,10 @@
       <p>Ab 5 Minuten vor Beginn wählt die App Klasse und Raum (Sitzplan) von selbst. Umschalten kannst du trotzdem jederzeit.
         Hat eine Klasse mehrere Fächer, wählst du pro Stunde das Fach; der Raum der anderen Stunden in diesem Fach wird übernommen.
         Uhrzeiten werden gespeichert, sobald du die Stunde verlässt.</p>
+      <label>Stundenraster der Schule – eine Stunde pro Zeile
+        <textarea id="periods" rows="6" placeholder="1. 07:30–08:15&#10;2. 08:20–09:05&#10;3. 09:25–10:10"></textarea></label>
+      <p class="muted small">Oben neben der Uhr steht dann, welche Stunde gerade ist und wie lange sie (oder die Pause) noch geht; in den letzten 5 Minuten farbig.
+        „+ Stunde“ übernimmt die Zeiten der nächsten Stunde aus dem Raster.</p>
       <div id="timetable" class="timetable"></div>
     </section>
 
@@ -419,13 +426,29 @@
     <section id="panel-grades" role="tabpanel" aria-labelledby="tab-grades" hidden>
       <div class="row">
         <button type="button" id="grades-import"><svg class="icon"><use href="#i-upload"/></svg>Excel importieren …</button>
+        <select id="grades-subject" aria-label="Fach" hidden></select>
         <span class="spacer"></span>
         <span id="grades-sum" class="summary"></span>
       </div>
-      <fieldset id="grades-weights" class="grade-weights" hidden></fieldset>
-      <div class="table-scroll"><table id="grades-table" class="table"><thead></thead><tbody></tbody></table></div>
+      <div class="grade-settings">
+        <fieldset id="grades-weights" class="grade-weights" hidden></fieldset>
+        <fieldset id="grades-key" class="grade-weights"></fieldset>
+      </div>
+      <div class="table-scroll"><table id="grades-table" class="table"><thead></thead><tbody></tbody><tfoot></tfoot></table></div>
       <p id="grades-none" class="muted"></p>
-      <p class="muted small">Stand = gewichteter Durchschnitt aller Noten. Steht keine Note in der Excel-Datei, rechnet die App mit dem Notenschlüssel deiner Vorlagen (ab 93 % eine 1, 80 % 2, 60 % 3, 45 % 4, 25 % 5). Die WÜs ergeben eine Note aus den zwei besten. Angewendete Zusatzpunkte kommen zu den Punkten des Tests, die Note wird dann neu berechnet. Wer bei 4 oder schlechter steht, wird beim Ziehen etwas öfter gezogen.</p>
+
+      <section class="wue-calc" aria-labelledby="wue-title">
+        <div class="row">
+          <h3 id="wue-title">WÜ-Rechner</h3>
+          <label class="check" id="wue-lk-wrap"><input type="checkbox" id="wue-lk"> In <span id="wue-subject"></span> zählt die Note der zwei besten WÜs als LK</label>
+          <span class="spacer"></span>
+          <button type="button" id="wue-add">+ WÜ</button>
+        </div>
+        <p id="wue-none" class="muted"></p>
+        <div class="table-scroll"><table id="wue-table" class="table"><thead></thead><tbody></tbody><tfoot></tfoot></table></div>
+        <p class="muted small">Punkte der abgegebenen WÜs eintragen, leer = nicht abgegeben (Enter springt zum nächsten Schüler). Gewertet werden die zwei besten nach Prozent: ihre Punkte zusammen durch ihre Max.-Punkte zusammen, die Note nach dem Notenschlüssel oben. Ob Schüler nur zwei abgeben oder alle (z. B. aus OPAL importiert), zählen immer die zwei besten.</p>
+      </section>
+      <p class="muted small">Stand = gewichteter Durchschnitt aller Noten des Fachs. Eine Note aus der Excel-Spalte „Note“ bleibt, wie sie ist; sonst, und wenn Zusatzpunkte angewendet sind (sie kommen zu den Punkten des Tests), rechnet die App mit dem Notenschlüssel oben. Wer in einem Fach bei 4 oder schlechter steht, wird beim Ziehen etwas öfter gezogen.</p>
     </section>
 
     <section id="panel-disr" role="tabpanel" aria-labelledby="tab-disr" hidden>
@@ -508,6 +531,24 @@
     <div id="group-list"></div>
   </dialog>
 
+  <dialog id="wuedraw" class="wide closable" aria-labelledby="wuedraw-title">
+    <div class="dialog-head">
+      <h2 id="wuedraw-title">WÜ-Ziehung</h2>
+      <button type="button" id="wuedraw-close" class="icon-only" aria-label="Schließen" title="Schließen (Esc)"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="muted small">Tippe alle an, die sich melden. Zuerst kommt, wer im Fach seltener die Chance hatte (gezogen oder WÜ geschrieben) – wer schon dran war, stellt sich hinten an.
+      Bei Gleichstand zuerst die schwächere Note im Fach, dann das Los. Noten werden hier nicht angezeigt.</p>
+    <div class="row">
+      <label id="wuedraw-subject-wrap">Fach <select id="wuedraw-subject"></select></label>
+      <label>Plätze <input id="wuedraw-n" type="number" min="1" max="30" value="1"></label>
+      <button type="button" id="wuedraw-go" class="primary"><svg class="icon"><use href="#i-shuffle"/></svg>Ziehen</button>
+      <button type="button" id="wuedraw-undo" hidden>Rückgängig</button>
+      <span id="wuedraw-count" class="muted small"></span>
+    </div>
+    <div id="wuedraw-list" class="chips"></div>
+    <p id="wuedraw-result" class="draw-result" role="status"></p>
+  </dialog>
+
   <dialog id="timer" class="closable" aria-labelledby="timer-title">
     <div class="dialog-head">
       <h2 id="timer-title">Timer für die Arbeitsphase</h2>
@@ -550,6 +591,12 @@
           <tbody></tbody>
         </table>
         <p id="review-missed" class="muted"></p>
+        <p id="review-wue" class="muted"></p>
+        <div id="review-entries-wrap" hidden>
+          <h3>beste.schule-Einträge</h3>
+          <ul id="review-entries"></ul>
+          <p class="muted small">Die Erinnerungen dazu stehen in der Liste oben rechts (Glocke).</p>
+        </div>
       </section>
       <section>
         <div id="review-perceive-wrap">
@@ -598,7 +645,7 @@
       <dt><kbd>+</kbd> <kbd>o</kbd> <kbd>−</kbd></dt><dd>Antwort bewerten (direkt nach dem Ziehen)</dd>
       <dt><kbd>⌫</kbd></dt><dd>Letzte Ziehung, Lob, Störung oder Zusatzpunkte zurücknehmen</dd>
       <dt>Klick auf Platz</dt><dd>Fehlt heute / doch da</dd>
-      <dt>Rechtsklick auf Platz</dt><dd>Hat sich gemeldet, Lob, Störung oder Zusatzpunkte notieren (Touch: lange drücken)</dd>
+      <dt>Rechtsklick auf Platz</dt><dd>Hat sich gemeldet, Lob, Störung, iPad-Verstoß, Ermahnung oder Zusatzpunkte notieren (Touch: lange drücken)</dd>
       <dt><kbd>D</kbd></dt><dd>Diskret-Modus: Störungen und Hinweise ausblenden</dd>
       <dt><kbd>T</kbd></dt><dd>Timer für eine Arbeitsphase</dd>
       <dt><kbd>P</kbd></dt><dd>Verlaufsplan ein/aus</dd>

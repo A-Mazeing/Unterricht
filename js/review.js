@@ -16,6 +16,10 @@ export function lessonStats(cls, start, end, day) {
     picks: s.picks.filter(within).length,
     ratings: s.ratings.filter((r) => within(r.ts)).map((r) => r.v),
     disruptions: s.disruptions.filter((d) => within(d.ts)).length,
+    ipad: s.disruptions.filter((d) => d.cat === 'iPad' && within(d.ts)).length,
+    unrest: s.disruptions.filter((d) => d.cat === 'Unruhe' && within(d.ts)).length,
+    entries: s.entries.filter((e) => within(e.ts)).map((e) => ({ ...e, n: s.entries.filter((x) => x.ts <= e.ts).length })),
+    wue: s.wueDraws.filter((w) => within(w.ts)).length,
     praise: s.praise.filter((p) => within(p.ts)).length,
     absent: s.absences.includes(day),
   }));
@@ -97,7 +101,14 @@ export function initReview({ core, change, planner, currentClass }) {
     const sum = (f) => rows.reduce((n, r) => n + f(r), 0);
     $('#review-summary').textContent = `${called.length} von ${present.length} Anwesenden drangekommen, zusammen ${sum((r) => r.picks)}-mal.`
       + ` Antworten: ${all.filter((v) => v > 0).length} gut, ${all.filter((v) => v === 0).length} mittel, ${all.filter((v) => v < 0).length} schwach.`
-      + ` Störungen: ${sum((r) => r.disruptions)}. Lob: ${sum((r) => r.praise)}. Gefehlt: ${rows.length - present.length}.`;
+      + ` Störungen: ${sum((r) => r.disruptions)}${sum((r) => r.ipad + r.unrest) ? ` (davon iPad ${sum((r) => r.ipad)}, Unruhe ${sum((r) => r.unrest)})` : ''}.`
+      + ` Lob: ${sum((r) => r.praise)}. Gefehlt: ${rows.length - present.length}.`;
+    // beste.schule entries and talks due from this lesson; the reminders for them are in the to-do list.
+    const entries = rows.flatMap((r) => r.entries.map((e) => `${r.s.name}: ${e.n}. Eintrag (${K.STRIKES[e.cat]})${e.n >= K.TALK_AT ? ' – Gespräch, danach ggf. E-Mail an die Eltern' : ''}`));
+    const wue = rows.filter((r) => r.wue).map((r) => r.s.name);
+    $('#review-entries').replaceChildren(...entries.map((t) => el('li', { textContent: t })));
+    $('#review-entries-wrap').hidden = !entries.length;
+    $('#review-wue').textContent = wue.length ? `WÜ gezogen: ${wue.join(', ')}` : '';
     const shown = rows.filter((r) => r.picks || r.disruptions || r.praise)
       .sort((x, y) => y.picks - x.picks || x.s.name.localeCompare(y.s.name, 'de'));
     const mark = (v) => (v > 0 ? '+' : v < 0 ? '−' : 'o');
@@ -170,8 +181,8 @@ export function initReview({ core, change, planner, currentClass }) {
     clear() {
       cur = null;
       $('#clock').classList.remove('due');
-      for (const id of ['#review-table tbody', '#review-perceive', '#review-added']) $(id).replaceChildren();
-      for (const id of ['#review-summary', '#review-missed', '#review-last', '#review-title']) $(id).textContent = '';
+      for (const id of ['#review-table tbody', '#review-perceive', '#review-added', '#review-entries']) $(id).replaceChildren();
+      for (const id of ['#review-summary', '#review-missed', '#review-last', '#review-title', '#review-wue']) $(id).textContent = '';
       $('#review-text').value = '';
     },
   };

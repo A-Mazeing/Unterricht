@@ -1,7 +1,7 @@
 // App data, encryption at rest and the Drive backup/sync logic, without any UI.
 import * as C from './crypto.js';
 import * as D from './drive.js';
-import { DEFAULT_WEIGHTS } from './grades.js';
+import { DEFAULT_WEIGHTS, DEFAULT_KEY, WUE_AS_LK } from './grades.js';
 
 export const MIN_PASSWORD = 12;
 export const emptyState = () => ({
@@ -12,6 +12,8 @@ export const emptyState = () => ({
     keepMonths: 12, // dated entries older than this are deleted (0 = keep everything)
     weights: { 2: 1, 1: 1.5, 0: 2, '-1': 3, '-2': 4 }, // base weight per activity level
     gradeWeights: DEFAULT_WEIGHTS, // weight of each kind of grade in the standing (grades.js KINDS)
+    gradeKey: DEFAULT_KEY, // percent from which a 1, 2, 3, 4, 5
+    wueAsLk: WUE_AS_LK, // subjects in which the grade of the two best WÜs counts as an LK
     fairnessDays: 30,
     animation: true,
     view: 'teacher', // 'teacher': board at the bottom; 'student': board at the top
@@ -20,6 +22,7 @@ export const emptyState = () => ({
     praise: ['Gute Mitarbeit', 'Gute Idee', 'Hilfsbereit', 'Sorgfältig gearbeitet'],
     bonusReasons: ['Gute Mitarbeit', 'Aufgabe vorgerechnet', 'Physik-Olympiade', 'Physik im Advent'], // "+n" at the end: n points
     timetable: [], // { day, from, to, cls, room, subject }
+    periods: [], // school periods (Stundenraster): { name, from, to }
     subjects: ['Biologie', 'Chemie', 'Deutsch', 'Englisch', 'Geschichte', 'Informatik', 'Mathematik', 'Physik'], // to choose from
     ampel: 5, // noise light sensitivity 1–10
     observe: 3, // students to watch closely per lesson (0 = off)
@@ -63,6 +66,8 @@ export function migrate(s) {
       st.praise ??= [];
       st.absences ??= [];
       st.bonus ??= []; // Zusatzpunkte collected: { date, pts, reason, src } (src: Excel file and sheet, none if added in the app)
+      st.entries ??= []; // beste.schule entries due: { ts, cat } (cat: 'iPad' or 'Unruhe', the second in one lesson)
+      st.wueDraws ??= []; // chosen in the WÜ draw: { ts, subject }
       for (const d of st.disruptions) d.room ??= c.roomId;
     }
     // Older versions kept only today's absences, in cls.absent.

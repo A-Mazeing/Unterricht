@@ -36,7 +36,7 @@ export function addStudents(cls, names) {
   for (const name of names) {
     cls.students.push({
       id: crypto.randomUUID(), name, activity: 0, seat: free.shift() ?? null, picks: [], disruptions: [], ratings: [], tags: [],
-      nta: '', rules: [], praise: [], absences: [], observed: [], perceived: [], bonus: [],
+      nta: '', rules: [], praise: [], absences: [], observed: [], perceived: [], bonus: [], entries: [], wueDraws: [],
     });
   }
 }
@@ -52,8 +52,9 @@ export function moveToClass(from, to, id) {
   for (const r of from.results) {
     const maps = ['points', 'grades', 'zp'].filter((k) => r[k] && id in r[k]);
     if (!maps.length) continue;
-    let mine = to.results.find((x) => x.kind === r.kind && x.title === r.title);
-    if (!mine) to.results.push(mine = { ...r, points: {}, grades: {}, zp: {} });
+    const subject = lessonSubject(r, from); // a result's subject, as for a lesson
+    let mine = to.results.find((x) => x.kind === r.kind && x.title === r.title && lessonSubject(x, to) === subject);
+    if (!mine) to.results.push(mine = { ...r, subject, points: {}, grades: {}, zp: {} });
     for (const k of maps) {
       (mine[k] ??= {})[id] = r[k][id];
       delete r[k][id];
@@ -201,6 +202,8 @@ export function prune(cls, ts, day, apply = true) {
     s.absences = keep(s.absences, (d) => d >= day);
     s.observed = keep(s.observed, (t) => t >= ts);
     s.perceived = keep(s.perceived, (p) => p.ts >= ts);
+    s.entries = keep(s.entries, (e) => e.ts >= ts);
+    s.wueDraws = keep(s.wueDraws, (w) => w.ts >= ts);
   }
   cls.reviews = keep(cls.reviews, (r) => r.day >= day);
   return n;
@@ -362,6 +365,58 @@ export function lessonAt(entries, date) {
   const now = date.getHours() * 60 + date.getMinutes();
   return entries.find((e) => e.day === date.getDay() && minutes(e.from) - 5 <= now && now < minutes(e.to)) ?? null;
 }
+
+// ---------- school periods (Stundenraster) ----------
+const hhmm = (d) => d.toTimeString().slice(0, 5);
+// One period per line, e.g. "1. 07:30–08:15" or "Block 2 09:20-10:50" → [{ name, from, to }] by time.
+export function parsePeriods(text) {
+  return String(text).split(/\r?\n/).map((line) => {
+    const m = line.match(/^(.*?)\s*([01]?\d|2[0-3])[:.]([0-5]\d)\s*[-–—]\s*([01]?\d|2[0-3])[:.]([0-5]\d)\s*$/);
+    if (!m) return null;
+    const from = `${m[2].padStart(2, '0')}:${m[3]}`;
+    const to = `${m[4].padStart(2, '0')}:${m[5]}`;
+    return from < to ? { name: m[1].replace(/\s+/g, ' ').trim().slice(0, 20), from, to } : null;
+  }).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from)).map((p, i) => ({ ...p, name: p.name || `${i + 1}.` }));
+}
+export const periodsText = (periods) => periods.map((p) => `${p.name} ${p.from}–${p.to}`).join('\n');
+
+// The period at a moment on a school day, or the break before the next one ({ pause: true }); null outside.
+export function periodAt(periods, date) {
+  if (date.getDay() < 1 || date.getDay() > 5) return null;
+  const now = hhmm(date);
+  const i = periods.findIndex((p) => now < p.to);
+  if (i < 0) return null;
+  if (now >= periods[i].from) return { ...periods[i], pause: false };
+  return i ? { name: 'Pause', from: periods[i - 1].to, to: periods[i].from, pause: true } : null;
+}
+
+// The class's lesson now, from 5 minutes before: its timetable block (a double lesson counts as one), else the
+// current school period, else its last block today. → { start, end } in ms; without any: the day, end null.
+export function lessonSpan({ timetable, periods = [] }, cls, now = new Date()) {
+  const soon = hhmm(new Date(+now + 5 * 60e3));
+  const started = (x) => x.from <= soon;
+  const mine = blocks(timetable, now.getDay(), [cls]).filter((b) => b.cls === cls.id && started(b));
+  const p = mine.find((b) => hhmm(now) < b.to) ?? periods.filter(started).at(-1) ?? mine.at(-1);
+  const at = (t) => new Date(now).setHours(...t.split(':').map(Number), 0, 0);
+  return p ? { start: at(p.from) - 5 * 60e3, end: at(p.to) } : { start: new Date(now).setHours(0, 0, 0, 0), end: null };
+}
+
+// ---------- iPad violations and warnings for unrest ----------
+// The second of a kind in one lesson means a beste.schule entry (and the iPad goes to the front, locked
+// for the rest of the lesson); from the third entry on, a talk with the student and maybe the parents.
+export const STRIKES = { iPad: 'iPad-Verstoß', Unruhe: 'Ermahnung wegen Unruhe' };
+export const TALK_AT = 3;
+// Records the strike; → { count: of this kind in the lesson, entries: all entries if one was added now, else 0 }
+export function strike(cls, id, cat, ts, start) {
+  const s = cls.students.find((x) => x.id === id);
+  if (!s) return { count: 0, entries: 0 };
+  addDisruption(cls, id, cat, ts);
+  const count = s.disruptions.filter((d) => d.cat === cat && d.ts >= start).length;
+  if (count !== 2) return { count, entries: 0 };
+  s.entries.push({ ts, cat });
+  return { count, entries: s.entries.length };
+}
+export const ipadLocked = (s, start) => s.disruptions.filter((d) => d.cat === 'iPad' && d.ts >= start).length >= 2;
 
 // Semicolon CSV with BOM, so German Excel opens it with umlauts intact.
 // Cells starting with = + - @ get a ' so Excel never runs them as formulas.

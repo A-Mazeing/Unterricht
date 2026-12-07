@@ -6,6 +6,7 @@ import { initSeating } from './seating.js';
 import { initReport } from './report.js';
 import { initLesson } from './lesson.js';
 import { initGroups } from './groups.js';
+import { initWueDraw } from './wuedraw.js';
 import { initAmpel, WORDS } from './ampel.js';
 import { initBeamer } from './beamer.js';
 import { initSupport } from './support.js';
@@ -148,13 +149,14 @@ async function change(fn) {
   planner.update();
 }
 
-const support = initSupport({ core, change, imported: () => report.refresh() });
+const support = initSupport({ core, change, imported: () => report.refresh(), subject: () => gradebook.subject() });
 const gradebook = initGradebook({ core, change });
 const report = initReport({ core, change, support, gradebook });
 const seating = initSeating({ core, change, openReport: report.open });
 const render = () => seating.render();
 const lesson = initLesson({ core, currentClass: () => seating.current(), driveReady: () => driveOk });
 const groups = initGroups({ currentClass: () => seating.current() });
+const wuedraw = initWueDraw({ core, change, currentClass: () => seating.current() });
 const planner = initPlanner({ core, change, driveReady: () => driveOk, plansChanged: () => lesson.refresh() });
 const review = initReview({ core, change, planner, currentClass: () => seating.current() });
 
@@ -196,16 +198,28 @@ function followTimetable() {
 }
 setInterval(followTimetable, 30_000);
 
-// Clock in the header; during a lesson from the timetable also the minutes left.
+// Clock in the header with the minutes left: of the school period (or break) from the Stundenraster,
+// else of the lesson from the timetable.
 function clock() {
   if (!core.unlocked) return;
   const now = new Date();
   const at = (hm) => new Date(now).setHours(...hm.split(':').map(Number), 0, 0);
-  const e = K.lessonAt(core.state.settings.timetable, now);
+  const left = (hm) => Math.ceil((at(hm) - now) / 60_000);
+  const { periods, timetable } = core.state.settings;
+  const p = K.periodAt(periods, now);
+  const e = K.lessonAt(timetable, now);
   let text = now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-  if (e && now < at(e.from)) text += ` · Beginn in ${Math.ceil((at(e.from) - now) / 60_000)} min`;
-  else if (e) text += ` · noch ${Math.ceil((at(e.to) - now) / 60_000)} min`;
+  let ending = false;
+  if (p) {
+    text += ` · ${p.pause ? 'Pause' : /^\d+\.?$/.test(p.name) ? `${parseInt(p.name, 10)}. Std.` : p.name} · noch ${left(p.to)} min`;
+    ending = !p.pause && left(p.to) <= 5;
+  } else if (e && now < at(e.from)) text += ` · Beginn in ${left(e.from)} min`;
+  else if (e) {
+    text += ` · noch ${left(e.to)} min`;
+    ending = left(e.to) <= 5;
+  }
   $('#clock').textContent = text;
+  $('#clock').classList.toggle('ending', ending);
 }
 setInterval(clock, 10_000);
 
@@ -296,7 +310,10 @@ function renderTimetable(focus = null) {
         const cls = seating.current() ?? classes[0];
         if (!cls) throw new Error('Lege zuerst eine Klasse an.');
         const last = lessons.at(-1);
-        const entry = { day, from: last?.to ?? '08:00', to: plus45(last?.to ?? '08:00'), cls: last?.cls ?? cls.id, room: null };
+        // The next period of the Stundenraster after the last lesson, else 45 minutes from its end.
+        const next = settings.periods.find((p) => p.from >= (last?.to ?? '00:00'));
+        const from = next?.from ?? last?.to ?? '08:00';
+        const entry = { day, from, to: next?.to ?? plus45(from), cls: last?.cls ?? cls.id, room: null };
         await change((s) => { s.settings.timetable.push(entry); });
         renderTimetable(entry);
       }) }));
@@ -379,6 +396,7 @@ async function lock() {
   planner.clear();
   review.clear();
   groups.clear();
+  wuedraw.clear();
   if (ampel.on) ampel.stop(); // the microphone is never left on while locked
   await showGate();
 }
@@ -583,10 +601,17 @@ $('#btn-settings').onclick = $('#sync-status').onclick = act(async (e) => {
   renderPickSettings();
   renderClasses();
   renderTimetable();
+  $('#periods').value = K.periodsText(core.state.settings.periods);
   await renderDrive();
   $('#settings').showModal();
 });
 $('#settings-close').onclick = () => $('#settings').close();
+$('#periods').onchange = act(async (e) => {
+  const periods = K.parsePeriods(e.target.value);
+  e.target.value = K.periodsText(periods);
+  await change((s) => { s.settings.periods = periods; });
+  clock();
+});
 
 $('#drive-pick').onclick = act(async () => {
   let root;

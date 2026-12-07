@@ -1,7 +1,7 @@
 // Results of weekly exercises ("WÜ") and tests from Excel, and what they say about each student,
 // without any UI. An .xlsx file is a ZIP archive of XML files like a .docx, so no library is needed.
 import { unzip } from './plans.js';
-import { addStudents } from './classroom.js';
+import { addStudents, lessonSubject } from './classroom.js';
 
 const M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -70,6 +70,21 @@ const COMPUTED = /^(summe|gesamt|prozent|note|zensur)\b|^%/i;
 export const KINDS = { lk: 'LK', test: 'Test', ka: 'Klassenarbeit', protokoll: 'Protokoll', wue: 'WÜ', note: 'Note' };
 export const TESTS = ['lk', 'test', 'ka', 'protokoll'];
 export const DEFAULT_WEIGHTS = { lk: 1, test: 1, ka: 2, protokoll: 1, wue: 1, note: 1 };
+// Grading key (Notenschlüssel) of the Excel templates: from 93 % a 1, 80 % a 2, 60 % a 3, 45 % a 4, 25 % a 5.
+export const DEFAULT_KEY = [93, 80, 60, 45, 25];
+// Subjects in which the grade of the two best WÜs counts as an LK instead of a WÜ grade of its own.
+export const WUE_AS_LK = ['Physik', 'Informatik'];
+
+// A result's subject: its own, or the class's only subject ('' if nothing says which).
+export const subjectOf = lessonSubject;
+export const resultsIn = (cls, subject) => cls.results.filter((r) => subjectOf(r, cls) === subject);
+// The subjects a class has grades in: its own first, then those only results name; [''] if none.
+export function gradeSubjects(cls) {
+  const list = [...new Set([...cls.subjects, ...cls.results.map((r) => subjectOf(r, cls))])];
+  return list.length ? list : [''];
+}
+// The same test (or WÜ): same kind, title and subject.
+export const sameResult = (cls, a, b) => a.kind === b.kind && a.title === b.title && subjectOf(a, cls) === subjectOf(b, cls);
 const kindOf = (words) => (/protokoll/i.test(words) ? 'protokoll' : /übung|\bwü/i.test(words) ? 'wue'
   : /klassenarbeit|klausur/i.test(words) ? 'ka' : /leistungskontrolle|\blk\b/i.test(words) ? 'lk' : 'test');
 // "Test: Vernetzte Systeme – Klasse 08f (03.11.2026, 23 BE)" → "Test: Vernetzte Systeme"
@@ -212,9 +227,9 @@ export function matchRows(cls, sheet) {
   return sheet.students.map((r, i) => ({ ...r, student: twice.has(hits[i]) ? null : hits[i] }));
 }
 
-// Stores the results of a sheet in a class. The sheet is the source: a result with the same
-// kind and title is replaced. addMissing creates students for rows without a match.
-export function importSheet(cls, sheet, addMissing = false) {
+// Stores the results of a sheet in a class, in a subject. The sheet is the source: a result with the
+// same kind, title and subject is replaced. addMissing creates students for rows without a match.
+export function importSheet(cls, sheet, addMissing = false, subject = '') {
   const rows = matchRows(cls, sheet);
   const missing = rows.filter((r) => !r.student);
   if (addMissing && missing.length) {
@@ -241,12 +256,12 @@ export function importSheet(cls, sheet, addMissing = false) {
   sheet.items.forEach((it, j) => {
     const points = {};
     for (const r of rows) if (r.student && r.values[j] !== null) points[r.student.id] = r.values[j];
-    const entry = { kind: sheet.kind, title: it.title, date: it.date, max: it.max, points };
+    const entry = { kind: sheet.kind, title: it.title, date: it.date, max: it.max, points, subject };
     if (sheet.whole) {
       entry.grades = Object.fromEntries(rows.filter((r) => r.student && r.grade !== null).map((r) => [r.student.id, r.grade]));
       entry.zp = Object.fromEntries(rows.filter((r) => r.student && r.zp > 0).map((r) => [r.student.id, r.zp]));
     }
-    const i = cls.results.findIndex((x) => x.kind === entry.kind && x.title === entry.title);
+    const i = cls.results.findIndex((x) => sameResult(cls, x, entry));
     if (i >= 0) cls.results[i] = entry;
     else cls.results.push(entry);
   });
@@ -254,8 +269,8 @@ export function importSheet(cls, sheet, addMissing = false) {
     const points = {};
     for (const r of rows) if (r.student && r.grade !== null) points[r.student.id] = r.grade;
     const date = sheet.items.map((it) => it.date).filter(Boolean).sort().at(-1) ?? new Date().toISOString().slice(0, 10);
-    const entry = { kind: 'note', title: sheet.sheet, date, max: null, points };
-    const i = cls.results.findIndex((x) => x.kind === 'note' && x.title === entry.title);
+    const entry = { kind: 'note', title: sheet.sheet, date, max: null, points, subject };
+    const i = cls.results.findIndex((x) => sameResult(cls, x, entry));
     if (i >= 0) cls.results[i] = entry;
     else cls.results.push(entry);
   }
@@ -264,17 +279,22 @@ export function importSheet(cls, sheet, addMissing = false) {
 
 // ---------- what the results say ----------
 
-// Weekly exercises as the template counts them: the two best by percentage (the earlier one
-// on a tie). "must": two were held and nothing was handed in, so the next one is compulsory.
+// Weekly exercises (of one subject) as the template counts them: the two best by percentage (the
+// earlier one on a tie), their points added up and divided by their maximums added up.
+// "must": two were held and nothing was handed in, so the next one is compulsory.
 export function wueSummary(results, id) {
-  const wue = results.filter((r) => r.kind === 'wue');
+  const wue = results.filter((r) => r.kind === 'wue' && r.max > 0);
   const done = wue.map((r, i) => ({ r, i, p: r.points[id] })).filter((x) => typeof x.p === 'number');
   const best = [...done].sort((a, b) => b.p / b.r.max - a.p / a.r.max || a.i - b.i).slice(0, 2);
   const max = best.reduce((n, x) => n + x.r.max, 0);
+  const points = best.reduce((n, x) => n + x.p, 0);
   return {
     held: wue.length,
     written: done.length,
-    percent: max ? best.reduce((n, x) => n + x.p, 0) / max : null,
+    best: best.map((x) => x.r),
+    points,
+    max,
+    percent: max ? points / max : null,
     must: done.length === 0 && wue.length >= 2,
   };
 }
@@ -286,35 +306,65 @@ export function latestGrade(results, id) {
 }
 // ---------- grades and bonus points ----------
 
-// The grading key of the Excel templates (Notenschlüssel): from 93 % a 1, 80 % a 2, …
-// shortcut: one fixed key as in the templates; make it a setting if a class or school uses another
-const KEY = [[0.93, 1], [0.8, 2], [0.6, 3], [0.45, 4], [0.25, 5]];
-export const gradeFor = (p) => KEY.find(([min]) => p >= min - 1e-6)?.[1] ?? 6;
+// The grade for a share of the points (0–1) by a key: percent from which a 1, 2, 3, 4, 5.
+export function gradeFor(p, key = DEFAULT_KEY) {
+  const i = key.findIndex((min) => p * 100 >= min - 1e-6);
+  return i < 0 ? 6 : i + 1;
+}
 export const gradeText = (g) => String(Math.round(g * 10) / 10).replace('.', ',');
 
-// Every grade of a student: tests and the like (with the bonus points used in them: they add to the
-// points, and the grade follows the key), the WÜ grade (two best WÜs) and grade columns.
-// → [{ kind, title, date, points, max, zp, grade, weight, r }], and avg: the weighted average (null without grades)
-export function standing(cls, s, weights = DEFAULT_WEIGHTS) {
+// Every grade of a student in one subject: tests and the like (a grade from Excel stays; with bonus
+// points used in the test, or without a grade from Excel, the key decides), the grade of the two best
+// WÜs (in some subjects an LK, see WUE_AS_LK) and grade columns. settings: the app's settings (weights,
+// key, WÜ as LK). → items [{ kind, title, date, points, max, zp, grade, weight, r, wue? }], and
+// avg: the weighted average (null without grades)
+export function standing(cls, s, settings = {}, subject = gradeSubjects(cls)[0]) {
+  const { gradeWeights: weights = DEFAULT_WEIGHTS, gradeKey: key = DEFAULT_KEY, wueAsLk = WUE_AS_LK } = settings;
+  const results = resultsIn(cls, subject);
   const items = [];
-  for (const r of cls.results) {
+  for (const r of results) {
     if (TESTS.includes(r.kind)) {
       const p = r.points[s.id];
       const g = r.grades?.[s.id];
       if (typeof p !== 'number' && typeof g !== 'number') continue;
       const zp = r.zp?.[s.id] ?? 0;
-      const grade = typeof p === 'number' && r.max && (zp || typeof g !== 'number') ? gradeFor(Math.min(1, (p + zp) / r.max)) : g ?? null;
+      const grade = typeof p === 'number' && r.max && (zp || typeof g !== 'number') ? gradeFor(Math.min(1, (p + zp) / r.max), key) : g ?? null;
       items.push({ kind: r.kind, title: r.title, date: r.date, points: p ?? null, max: r.max, zp, grade, r });
     } else if (r.kind === 'note' && typeof r.points[s.id] === 'number') {
       items.push({ kind: 'note', title: r.title, date: r.date, points: null, max: null, zp: 0, grade: r.points[s.id], r });
     }
   }
-  const wue = wueSummary(cls.results, s.id);
-  if (wue.percent !== null) items.push({ kind: 'wue', title: 'WÜ (zwei beste)', date: null, points: null, max: null, zp: 0, grade: gradeFor(wue.percent), percent: wue.percent });
+  const wue = wueSummary(results, s.id);
+  if (wue.percent !== null) {
+    const lk = wueAsLk.includes(subject);
+    items.push({
+      kind: lk ? 'lk' : 'wue', wue: true, title: `${lk ? 'LK aus den' : 'WÜ-Note aus den'} zwei besten WÜs (${wue.best.map((r) => r.title).join(', ')})`,
+      date: null, points: wue.points, max: wue.max, zp: 0, grade: gradeFor(wue.percent, key), percent: wue.percent,
+    });
+  }
   for (const it of items) it.weight = weights[it.kind] ?? 1;
   const counted = items.filter((it) => it.grade !== null && it.weight > 0);
   const w = counted.reduce((n, it) => n + it.weight, 0);
   return { items: items.sort((a, b) => (a.date ?? '9').localeCompare(b.date ?? '9')), avg: w ? counted.reduce((n, it) => n + it.grade * it.weight, 0) / w : null };
+}
+
+// WÜ draw among volunteers (ids), in the order they get the WÜ: fewest chances in the subject first
+// (drawn before or a WÜ written, whichever is more), then the weaker standing there (none counts as 4),
+// then by lot. → students
+export function wueQueue(cls, ids, subject, settings = {}, random = Math.random) {
+  const wue = resultsIn(cls, subject).filter((r) => r.kind === 'wue');
+  return ids.map((id) => cls.students.find((s) => s.id === id)).filter(Boolean).map((s) => ({
+    s,
+    chances: Math.max(s.wueDraws.filter((d) => d.subject === subject).length, wue.filter((r) => typeof r.points[s.id] === 'number').length),
+    grade: Math.round(standing(cls, s, settings, subject).avg ?? 4),
+    lot: random(),
+  })).sort((a, b) => a.chances - b.chances || b.grade - a.grade || a.lot - b.lot).map((x) => x.s);
+}
+
+// The standing in the subject where the student is weakest (for picking and the focus list). → { avg, subject }
+export function weakest(cls, s, settings) {
+  return gradeSubjects(cls).map((subject) => ({ avg: standing(cls, s, settings, subject).avg, subject }))
+    .reduce((a, b) => ((b.avg ?? 0) > (a.avg ?? 0) ? b : a));
 }
 
 // Bonus points: collected (s.bonus, imported or added in the app) and used in tests (result.zp).
@@ -356,10 +406,17 @@ export const STRONG = 0.85;
 
 // Everything about one student at a glance, with the reasons to look closer ("focus")
 // and the signs that things go well ("good"). since: start of the period for disruptions, answers and praise.
-export function profile(cls, s, { since, tags, weights = DEFAULT_WEIGHTS }) {
-  const wue = wueSummary(cls.results, s.id);
+export function profile(cls, s, { since, tags, settings = {} }) {
+  // WÜs count per subject: the weakest percentage; "must" if it is so in any subject.
+  const wues = gradeSubjects(cls).map((subject) => wueSummary(resultsIn(cls, subject), s.id));
+  const pcts = wues.map((w) => w.percent).filter((p) => p !== null);
+  const wue = {
+    held: wues.reduce((n, w) => n + w.held, 0), written: wues.reduce((n, w) => n + w.written, 0),
+    percent: pcts.length ? Math.min(...pcts) : null, must: wues.some((w) => w.must),
+  };
   const test = testSummary(cls.results, s.id);
-  const note = standing(cls, s, weights).avg;
+  const weak = weakest(cls, s, settings);
+  const note = weak.avg;
   const disruptions = s.disruptions.filter((d) => d.ts >= since).length;
   const ratings = s.ratings.filter((r) => r.ts >= since);
   const plus = ratings.filter((r) => r.v > 0).length;
@@ -371,7 +428,7 @@ export function profile(cls, s, { since, tags, weights = DEFAULT_WEIGHTS }) {
   if (wue.must) focus.push('muss nächste WÜ abgeben');
   if (wue.percent !== null && wue.percent < WEAK) focus.push(`WÜ ${pct(wue.percent)}`);
   if (test.percent !== null && test.percent < WEAK) focus.push(`Tests ${pct(test.percent)}`);
-  if (note !== null && Math.round(note) >= WEAK_GRADE) focus.push(`Note ${gradeText(note)}`);
+  if (note !== null && Math.round(note) >= WEAK_GRADE) focus.push(`Note ${gradeText(note)}${weak.subject && gradeSubjects(cls).length > 1 ? ` (${weak.subject})` : ''}`);
   if (disruptions >= 3) focus.push(`${disruptions} Störungen`);
   if (minus >= 2 && minus > plus) focus.push('oft schwache Antworten');
   focus.push(...s.tags.filter((t) => tone(t) < 0));

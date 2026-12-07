@@ -341,7 +341,8 @@ await test('migrate: data from an older version gets the new fields', () => {
   assert(c.students[0].rules.length === 0 && c.students[0].observed.length === 0, 'accommodation rules, observations');
   assert(s.settings.observe === 3 && s.settings.noPlans.length === 0 && s.settings.dismissed.length === 0, 'observation count, plan subjects, notices');
   assert(c.reviews.length === 0 && c.students[0].perceived.length === 0, 'lesson reviews, perceptions');
-  assert(c.students[0].bonus.length === 0 && s.settings.gradeWeights.ka === 2, 'bonus points, grade weights');
+  assert(c.students[0].bonus.length === 0 && s.settings.gradeWeights.ka === 2 && s.settings.gradeKey.join() === '93,80,60,45,25' && s.settings.wueAsLk.includes('Physik'), 'bonus points, grade weights, key, WÜ as LK');
+  assert(Array.isArray(s.settings.periods) && c.students[0].entries.length === 0 && c.students[0].wueDraws.length === 0, 'periods, beste.schule entries, WÜ draws');
   assert(migrate({ classes: [], settings: { gradeWeights: { lk: 3 } } }).settings.gradeWeights.ka === 2, 'new kinds get their weight');
   const old = migrate({ classes: [{ id: 'k', name: '7b', absent: { date: '2026-12-01', ids: ['x'] }, students: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }], settings: {} });
   const [x, y] = old.classes[0].students;
@@ -832,7 +833,8 @@ await test('bonus points: reasons with their points', () => {
 });
 
 await test('grades: weighted standing, WÜ grade, bonus points', () => {
-  assert([1, 0.93, 0.92, 0.8, 0.6, 0.45, 0.44, 0.25, 0.1].map(G.gradeFor).join('') === '112234556', 'grading key of the templates');
+  assert([1, 0.93, 0.92, 0.8, 0.6, 0.45, 0.44, 0.25, 0.1].map((p) => G.gradeFor(p)).join('') === '112234556', 'grading key of the templates');
+  assert([0.95, 0.9, 0.5, 0.49].map((p) => G.gradeFor(p, [90, 75, 60, 50, 30])).join('') === '1145', 'a key of your own');
   const cls = K.newClass('8a');
   K.addStudents(cls, ['Anna B.']);
   const [a] = cls.students;
@@ -843,14 +845,40 @@ await test('grades: weighted standing, WÜ grade, bonus points', () => {
     { kind: 'note', title: 'Mündlich', date: '2026-11-15', points: { [a.id]: 1 } },
   ];
   const w = { ...G.DEFAULT_WEIGHTS };
-  const st = G.standing(cls, a, w);
+  const st = G.standing(cls, a, { gradeWeights: w });
   assert(st.items.map((it) => `${it.kind}:${it.grade}`).join() === 'lk:4,ka:2,note:1,wue:3', 'every grade by date: from Excel, by the key (80 %), grade column, WÜ grade (60 %) last');
   assert(Math.abs(st.avg - 12 / 5) < 1e-9, 'the Klassenarbeit counts twice');
   w.note = 0;
-  assert(Math.abs(G.standing(cls, a, w).avg - 11 / 4) < 1e-9, 'weight 0 leaves it out');
+  assert(Math.abs(G.standing(cls, a, { gradeWeights: w }).avg - 11 / 4) < 1e-9, 'weight 0 leaves it out');
   cls.results[0].zp = { [a.id]: 3 };
   assert(G.standing(cls, a).items[0].grade === 3, '9 + 3 ZP of 20 = 60 %: grade 3');
   assert(G.standing(K.newClass('x'), { id: 'n' }).avg === null, 'no grades: no standing');
+});
+
+await test('grades per subject: WÜs as an LK in Physik, imports kept apart', async () => {
+  const cls = K.newClass('8e', ['Informatik', 'Physik']);
+  K.addStudents(cls, ['Anna B.', 'Ben K.']);
+  const [a, b] = cls.students;
+  const wue = (title, max, pts, subject) => ({ kind: 'wue', title, max, points: pts, subject });
+  cls.results = [
+    wue('WÜ 1', 12, { [a.id]: 10, [b.id]: 2 }, 'Physik'), wue('WÜ 2', 12, { [a.id]: 4 }, 'Physik'), wue('WÜ 3', 10, { [a.id]: 9 }, 'Physik'),
+    wue('WÜ 1', 10, { [a.id]: 2, [b.id]: 10 }, 'Informatik'),
+    { kind: 'test', title: 'Test 1', date: '2026-11-01', max: 20, points: { [a.id]: 19 }, subject: 'Informatik' },
+  ];
+  assert(G.gradeSubjects(cls).join() === 'Informatik,Physik', 'the subjects of the class');
+  const sum = G.wueSummary(G.resultsIn(cls, 'Physik'), a.id);
+  assert(sum.best.map((r) => r.title).join() === 'WÜ 3,WÜ 1' && sum.points === 19 && sum.max === 22, 'two best by percent, points and maximums added up');
+  const ph = G.standing(cls, a, {}, 'Physik');
+  assert(ph.items.length === 1 && ph.items[0].kind === 'lk' && ph.items[0].wue && ph.items[0].grade === 2, 'Physik: the two best WÜs are one LK grade (86 %)');
+  const inf = G.standing(cls, a, { wueAsLk: [] }, 'Informatik');
+  assert(inf.items.map((it) => `${it.kind}:${it.grade}`).join() === 'test:1,wue:6', 'Informatik: only its own results; WÜ grade of its own when not set as LK');
+  assert(G.standing(cls, b, {}, 'Physik').items[0].grade === 6 && G.weakest(cls, b, {}).subject === 'Physik', 'the weakest subject counts for picking');
+  const sheet = { sheet: 'WÜ', src: 'x|WÜ', kind: 'wue', items: [{ title: 'WÜ 1', date: null, max: 10 }], students: [{ name: 'Ben K.', values: [7], grade: null }], grades: false, skipped: [] };
+  G.importSheet(cls, sheet, false, 'Informatik');
+  assert(cls.results.filter((r) => r.title === 'WÜ 1').map((r) => `${r.subject}:${r.points[b.id]}`).join() === 'Physik:2,Informatik:7', 'the WÜ 1 of Physik stays');
+  const other = K.newClass('9a', ['Physik']);
+  K.moveToClass(cls, other, b.id);
+  assert(other.results.length === 2 && other.results.every((r) => G.subjectOf(r, other) === r.subject), 'moved with the subjects of the results');
 });
 
 await test('rooms: a whole seat plan moves into another room', () => {
@@ -1031,6 +1059,57 @@ await test('after the lesson: seen twice otherwise changes the tag', () => {
   b.perceived.push({ ts: 50, v: 1 });
   K.prune(cls, 10, '2025-12-01');
   assert(cls.reviews.length === 1 && b.perceived.length === 1 && !c.perceived.length, 'old reviews and perceptions go with the rest');
+});
+
+await test('school periods: parsed from lines, the period or break now, the lesson start', () => {
+  const p = K.parsePeriods(['2. 8:20-9:05', '1. 07:30–08:15', 'quatsch', '3 09:25 – 10:10', '4. 11:00-10:00', 'Block 5 10:30-12:00'].join('\r\n'));
+  assert(p.map((x) => `${x.name} ${x.from}-${x.to}`).join('|') === '1. 07:30-08:15|2. 08:20-09:05|3 09:25-10:10|Block 5 10:30-12:00', 'sorted, padded, invalid lines left out');
+  assert(K.parsePeriods(K.periodsText(p)).length === 4 && K.parsePeriods('07:30-08:15')[0].name === '1.', 'text round trip; a number when unnamed');
+  const mon = (hm) => new Date(`2026-12-07T${hm}:00`); // a Monday
+  assert(K.periodAt(p, mon('07:40')).name === '1.' && !K.periodAt(p, mon('07:40')).pause, 'in a period');
+  const br = K.periodAt(p, mon('08:16'));
+  assert(br.pause && br.from === '08:15' && br.to === '08:20', 'the break before the next period');
+  assert(K.periodAt(p, mon('07:00')) === null && K.periodAt(p, mon('12:30')) === null && K.periodAt(p, new Date('2026-12-06T08:00:00')) === null, 'not before, after or on a Sunday');
+  const cls = K.newClass('7b', ['Physik']);
+  const tt = [{ day: 1, from: '07:30', to: '08:15', cls: cls.id }, { day: 1, from: '08:20', to: '09:05', cls: cls.id }];
+  const span = (settings) => { const x = K.lessonSpan(settings, cls, mon('08:50')); return [x.start, x.end]; };
+  assert(span({ timetable: tt, periods: p }).join() === [mon('07:25'), mon('09:05')].map(Number).join(), 'a double lesson from the timetable is one lesson');
+  assert(span({ timetable: [], periods: p }).join() === [mon('08:15'), mon('09:05')].map(Number).join(), 'else the current period, from 5 minutes before');
+  assert(span({ timetable: [], periods: [] }).join() === `${+mon('00:00')},`, 'else the day');
+});
+
+await test('iPad and unrest: the second in a lesson is a beste.schule entry, from the third entry a talk', () => {
+  const cls = K.newClass('8a');
+  K.addStudents(cls, ['Anna', 'Ben']);
+  const [a, b] = cls.students;
+  assert(K.strike(cls, a.id, 'iPad', 100, 50).entries === 0 && !K.ipadLocked(a, 50), 'the first one is only noted');
+  const r = K.strike(cls, a.id, 'iPad', 110, 50);
+  assert(r.count === 2 && r.entries === 1 && K.ipadLocked(a, 50) && !K.ipadLocked(a, 105), 'the second: an entry, the iPad locked for this lesson');
+  assert(K.strike(cls, a.id, 'iPad', 120, 50).entries === 0, 'a third in the same lesson adds no entry');
+  assert(K.strike(cls, a.id, 'Unruhe', 130, 50).entries === 0 && K.strike(cls, a.id, 'Unruhe', 140, 50).entries === 2, 'warnings for unrest count on their own');
+  K.strike(cls, a.id, 'Unruhe', 210, 200);
+  assert(K.strike(cls, a.id, 'Unruhe', 220, 200).entries === K.TALK_AT && a.disruptions.length === 7 && !b.disruptions.length, 'next lesson: the third entry, time for a talk');
+  assert(K.strike(cls, 'nobody', 'iPad', 1, 0).count === 0, 'unknown student');
+  const [row] = R.lessonStats(cls, 50, 150, '2026-12-07');
+  assert(row.ipad === 3 && row.unrest === 2 && row.disruptions === 5 && row.entries.map((e) => e.n).join() === '1,2', 'the review counts them and numbers the entries');
+  K.prune(cls, 205, '2026-01-01');
+  assert(a.entries.length === 1 && a.entries[0].ts === 220, 'old entries are deleted with the rest');
+});
+
+await test('WÜ draw: fewer chances first, then the weaker grade, then the lot', () => {
+  const cls = K.newClass('9b', ['Physik']);
+  K.addStudents(cls, ['Anna', 'Ben', 'Cem', 'Dana']);
+  const [a, b, c, d] = cls.students;
+  cls.results = [{ kind: 'test', title: 'T1', date: '2026-11-01', max: 10, points: { [a.id]: 9, [b.id]: 3, [c.id]: 6 }, subject: 'Physik' },
+    { kind: 'wue', title: 'WÜ 1', max: 10, points: { [c.id]: 8 }, subject: 'Physik' }];
+  const ids = [a.id, b.id, c.id, d.id];
+  const order = (random = () => 0.5) => G.wueQueue(cls, ids, 'Physik', {}, random).map((s) => s.name).join();
+  assert(order() === 'Ben,Dana,Anna,Cem', 'Cem wrote one already; then Ben (5) before Dana (no grade = 4) before Anna (2)');
+  b.wueDraws.push({ ts: 1, subject: 'Physik' });
+  d.wueDraws.push({ ts: 1, subject: 'Mathematik' });
+  assert(order() === 'Dana,Anna,Ben,Cem', 'drawn before: to the back; a draw in another subject does not count');
+  const lot = (...l) => G.wueQueue(cls, [c.id, b.id], 'Physik', { gradeWeights: { test: 0, lk: 0 } }, () => l.shift())[0].name;
+  assert(lot(0.9, 0.1) === 'Ben' && lot(0.1, 0.9) === 'Cem', 'same chances and grade (none counted): the lot');
 });
 
 await test('drive: subfolders for plans and slides', async () => {

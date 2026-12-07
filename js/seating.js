@@ -6,7 +6,7 @@ import * as K from './classroom.js';
 import { pick, recentPicks, LEVELS, LABELS, TITLES } from './picker.js';
 import { $, el, toast, ask, confirmed, promptText } from './dom.js';
 import { profileEditor } from './support.js';
-import { profile, standing, bonusReason, WEAK_GRADE, GRADE_BOOST } from './grades.js';
+import { profile, weakest, bonusReason, WEAK_GRADE, GRADE_BOOST } from './grades.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pts = (n) => String(n).replace('.', ',');
@@ -20,7 +20,7 @@ export function initSeating({ core, change, openReport }) {
   let selectedId = null; // edit mode: selected student
   let moving = false; // edit mode: next seat click moves the selected student
   let pickedId = null; // lesson mode: highlighted student
-  let lastAction = null; // { type: 'pick' | 'disruption' | 'praise', classId, studentId, ts } for undo
+  let lastAction = null; // { type: 'pick' | 'disruption' | 'praise' | 'bonus' | 'strike', classId, studentId, ts, what, reminders } for undo
   let lastPick = null; // { classId, studentId, ts } of the last call, for the quick rating
   let animating = false;
   let classId = localStorage.getItem('cockpit-class');
@@ -65,7 +65,7 @@ export function initSeating({ core, change, openReport }) {
     $('#btn-view .label').textContent = settings().view === 'teacher' ? 'Lehrersicht' : 'Klassensicht';
     $('#pick-hint').replaceChildren(...(editing
       ? ['Ziehen: Platz tauschen · Anklicken: Name, Aktivität, Tags · Leeren Platz anklicken: kein Sitzplatz (Gang)']
-      : [el('kbd', { textContent: 'Leertaste' }), ' ziehen · Klick: fehlt heute · Rechtsklick: Lob, Störung, Zusatzpunkte']));
+      : [el('kbd', { textContent: 'Leertaste' }), ' ziehen · Klick: fehlt heute · Rechtsklick: Lob, Störung, iPad, Zusatzpunkte']));
     // The accommodation of the picked student, for the teacher only: hidden while the screen may be projected.
     const picked = pickedId && cls.students.find((k) => k.id === pickedId);
     $('#pick-note').textContent = picked?.nta ? `ⓘ ${picked.nta}` : '';
@@ -85,11 +85,12 @@ export function initSeating({ core, change, openReport }) {
     const teacher = settings().view === 'teacher'; // rotated by 180°: front row at the bottom
     const absent = K.absentIds(cls, localDate());
     const bySeat = new Map(cls.students.filter((s) => s.seat).map((s) => [s.seat.join(), s]));
+    const { start } = K.lessonSpan(settings(), cls);
     const cells = [];
     for (let i = 0; i < cls.rows; i++) {
       for (let j = 0; j < cls.cols; j++) {
         const seat = teacher ? [cls.rows - 1 - i, cls.cols - 1 - j] : [i, j];
-        cells.push(seatCell(cls, seat, bySeat.get(seat.join()), absent));
+        cells.push(seatCell(cls, seat, bySeat.get(seat.join()), absent, start));
       }
     }
     $('#room').classList.toggle('teacher', teacher);
@@ -98,7 +99,7 @@ export function initSeating({ core, change, openReport }) {
     $('#grid').replaceChildren(...cells);
   }
 
-  function seatCell(cls, seat, s, absent) {
+  function seatCell(cls, seat, s, absent, start) {
     const where = `Reihe ${seat[0] + 1}, Platz ${seat[1] + 1}`;
     if (!s) {
       const blocked = K.isBlocked(cls, seat);
@@ -137,12 +138,14 @@ export function initSeating({ core, change, openReport }) {
       const todayCount = (list) => (settings().discreet ? 0 : list.filter((d) => d.ts >= dayStart()).length);
       const today = todayCount(s.disruptions);
       const praised = todayCount(s.praise);
+      const locked = !settings().discreet && K.ipadLocked(s, start);
       b.classList.toggle('absent', isAbsent);
       b.classList.toggle('picked', s.id === pickedId);
       if (today) b.append(el('span', { className: 'dbadge', textContent: today, title: 'Störungen heute' }));
       if (praised) b.append(el('span', { className: 'pbadge', textContent: `★${praised > 1 ? praised : ''}`, title: 'Lob heute' }));
+      if (locked) b.append(el('span', { className: 'lbadge', textContent: '🔒', title: 'iPad vorne, gesperrt bis Stundenende' }));
       b.title = `${isAbsent ? 'Fehlt heute – klicken: doch da' : 'Klicken: fehlt heute'} · Rechtsklick: Lob, Störung oder Zusatzpunkte`;
-      b.ariaLabel = `${s.name}${isAbsent ? ', fehlt heute' : ''}${praised ? `, ${praised}-mal gelobt` : ''}${today ? `, ${today} Störungen heute` : ''}`;
+      b.ariaLabel = `${s.name}${isAbsent ? ', fehlt heute' : ''}${praised ? `, ${praised}-mal gelobt` : ''}${today ? `, ${today} Störungen heute` : ''}${locked ? ', iPad gesperrt' : ''}`;
       b.onclick = () => changeClass((c) => K.toggleAbsent(c, s.id, localDate()));
       // contextmenu also fires on a long press on touch screens and on Shift+F10.
       b.oncontextmenu = (e) => { e.preventDefault(); openMenu(b, s.id); };
@@ -156,6 +159,11 @@ export function initSeating({ core, change, openReport }) {
   function openMenu(anchor, studentId) {
     const menu = $('#seat-menu');
     const item = (text, run) => el('button', { type: 'button', role: 'menuitem', textContent: text, onclick: () => { closeMenu(); run(); } });
+    // iPad and unrest count per lesson: the menu shows how many there were, so the next step is clear.
+    const { start } = K.lessonSpan(settings(), current());
+    const st = current().students.find((k) => k.id === studentId);
+    const sofar = (cat) => { const n = st?.disruptions.filter((d) => d.cat === cat && d.ts >= start).length; return n ? ` (bisher ${n})` : ''; };
+    const fixed = Object.keys(K.STRIKES).map((c) => c.toLowerCase());
     menu.replaceChildren(
       item('✋ War dran (hat sich gemeldet)', () => callOn(studentId)),
       el('div', { className: 'menu-col' },
@@ -167,7 +175,10 @@ export function initSeating({ core, change, openReport }) {
         })),
       el('div', { className: 'menu-col' },
         el('p', { className: 'menu-title', textContent: 'Störung notieren' }),
-        ...settings().categories.map((cat) => item(cat, () => record('disruption', studentId, cat)))),
+        item(`📱 iPad-Verstoß${sofar('iPad')}`, () => record('strike', studentId, 'iPad')),
+        item(`⚠ Ermahnung: Unruhe${sofar('Unruhe')}`, () => record('strike', studentId, 'Unruhe')),
+        ...settings().categories.filter((cat) => !fixed.includes(cat.toLowerCase()))
+          .map((cat) => item(cat, () => record('disruption', studentId, cat)))),
       el('div', { className: 'menu-col' },
         el('p', { className: 'menu-title', textContent: 'Zusatzpunkte' }),
         ...settings().bonusReasons.map(bonusReason).map((b) => item(`+${pts(b.pts)} ${b.reason}`, () => record('bonus', studentId, b))),
@@ -187,12 +198,48 @@ export function initSeating({ core, change, openReport }) {
   addEventListener('pointerdown', (e) => { if (!e.target.closest('#seat-menu')) closeMenu(); }, true);
   addEventListener('resize', closeMenu);
 
-  // what: the text, for bonus points { reason, pts }.
+  // An iPad violation or a warning for unrest (cat): from the second in the lesson on, reminders for the teacher.
+  async function strike(cls, studentId, cat, action) {
+    const { ts } = action;
+    const { start, end } = K.lessonSpan(settings(), cls);
+    const day = new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+    // Due at the end of the lesson (then the bell counts them); shortcut: 45 minutes without timetable or periods.
+    const at = new Date(Math.max(end ?? ts + 45 * 60e3, ts));
+    const due = `${localDate(at)}T${at.toTimeString().slice(0, 5)}`;
+    let res = null;
+    await change((s) => {
+      action.reminders = [];
+      const c = s.classes.find((k) => k.id === cls.id);
+      if (!c) return;
+      res = K.strike(c, studentId, cat, ts, start);
+      const x = c.students.find((k) => k.id === studentId);
+      const who = `${x?.name} (${c.name})`;
+      const texts = !res.entries ? [] : [`beste.schule-Eintrag für ${who}: 2. ${K.STRIKES[cat]} in der Stunde am ${day}`,
+        ...(res.entries >= K.TALK_AT ? [`Gespräch mit ${who} führen – ${res.entries}. beste.schule-Eintrag`,
+          `Nach dem Gespräch: E-Mail an die Eltern von ${who}? – nach deinem Ermessen`] : [])];
+      for (const text of texts) {
+        const id = crypto.randomUUID();
+        action.reminders.push(id);
+        s.reminders.push({ id, text, due, done: false });
+      }
+    });
+    if (!res?.count) return;
+    // No name in the toast: the class may see the screen. The names are in the reminders.
+    const label = cat === 'iPad' ? 'iPad-Verstoß' : 'Ermahnung';
+    const first = res.count === 1 ? `${label} notiert` : `${res.count}. ${label} in dieser Stunde notiert`;
+    const text = !res.entries ? first
+      : `${cat === 'iPad' ? '2. iPad-Verstoß: iPad nach vorne, gesperrt bis Stundenende' : '2. Ermahnung'} · beste.schule-Eintrag in den Erinnerungen`
+        + (res.entries >= K.TALK_AT ? ` · ${res.entries}. Eintrag: Gespräch und Eltern-E-Mail vorgemerkt` : '');
+    toast(text, { label: 'Rückgängig', run: () => undo(action) });
+  }
+
+  // what: the text, for bonus points { reason, pts }, for a strike its category.
   async function record(type, studentId, what) {
     const cls = current();
     const ts = Date.now();
-    const action = { type, classId: cls.id, studentId, ts };
+    const action = { type, classId: cls.id, studentId, ts, what };
     lastAction = action;
+    if (type === 'strike') return strike(cls, studentId, what, action);
     await changeClass((c) => {
       if (type === 'bonus') c.students.find((k) => k.id === studentId)?.bonus.push({ date: localDate(), pts: what.pts, reason: what.reason, ts });
       else (type === 'praise' ? K.addPraise : K.addDisruption)(c, studentId, what, ts);
@@ -337,7 +384,7 @@ export function initSeating({ core, change, openReport }) {
     const ruled = (r) => cls.students.filter((s) => s.seat && s.rules.includes(r)).length;
     const from = Date.now() - 30 * 864e5;
     const trouble = new Map(cls.students.map((s) => [s.id, Math.min(3, s.disruptions.filter((d) => d.ts >= from).length)]));
-    const front = new Set(cls.students.filter((s) => profile(cls, s, { since: from, tags: settings().tags, weights: settings().gradeWeights }).status === 'focus').map((s) => s.id));
+    const front = new Set(cls.students.filter((s) => profile(cls, s, { since: from, tags: settings().tags, settings: settings() }).status === 'focus').map((s) => s.id));
     const { value } = await ask({
       title: 'Sitzplan-Vorschlag',
       text: 'Die Schüler werden auf die Plätze des Raums verteilt, auch auf freie (nie auf Felder ohne Sitzplatz); wer nicht betroffen ist, bleibt möglichst sitzen.\n\n'
@@ -442,7 +489,7 @@ export function initSeating({ core, change, openReport }) {
     const skip = K.absentIds(cls, localDate());
     for (const x of cls.students) if (x.rules.includes('noPick')) skip.add(x.id);
     // Students who stand at 4 or worse (weighted average of their grades) come up a bit more often, so they stay in view.
-    const boost = new Map(cls.students.filter((x) => Math.round(standing(cls, x, settings().gradeWeights).avg ?? 0) >= WEAK_GRADE).map((x) => [x.id, GRADE_BOOST]));
+    const boost = new Map(cls.students.filter((x) => Math.round(weakest(cls, x, settings()).avg ?? 0) >= WEAK_GRADE).map((x) => [x.id, GRADE_BOOST]));
     const s = pick(cls.students, { weights: settings().weights, since: since(), dayStart: dayStart(), absent: skip, boost });
     if (!s) return showResult('Niemand da, der gezogen werden kann');
     animating = true;
@@ -466,8 +513,9 @@ export function initSeating({ core, change, openReport }) {
       pickedId = lastPick = null;
       showResult('');
     }
-    await changeClass((c) => {
-      const s = c.students.find((k) => k.id === studentId);
+    await change((st) => {
+      const c = st.classes.find((k) => k.id === id);
+      const s = c?.students.find((k) => k.id === studentId);
       if (s && type === 'pick') {
         s.picks = s.picks.filter((t) => t !== ts);
         s.ratings = s.ratings.filter((r) => r.ts !== ts);
@@ -475,8 +523,14 @@ export function initSeating({ core, change, openReport }) {
       if (s && type === 'disruption') K.removeDisruption(c, studentId, ts);
       if (s && type === 'praise') K.removePraise(c, studentId, ts);
       if (s && type === 'bonus') s.bonus = s.bonus.filter((b) => b.ts !== ts);
-    }, id);
-    toast({ pick: 'Ziehung', disruption: 'Störung', praise: 'Lob', bonus: 'Zusatzpunkte' }[type] + ' zurückgenommen');
+      if (s && type === 'strike') {
+        K.removeDisruption(c, studentId, ts);
+        s.entries = s.entries.filter((e) => e.ts !== ts);
+      }
+      if (action.reminders?.length) st.reminders = st.reminders.filter((r) => !action.reminders.includes(r.id));
+    });
+    const label = { pick: 'Ziehung', disruption: 'Störung', praise: 'Lob', bonus: 'Zusatzpunkte', strike: action.what === 'iPad' ? 'iPad-Verstoß' : 'Ermahnung' }[type];
+    toast(`${label} zurückgenommen${action.reminders?.length ? ', Erinnerungen entfernt' : ''}`);
   }
 
   // ---------- observation assignment ----------
@@ -491,7 +545,7 @@ export function initSeating({ core, change, openReport }) {
       observing = cls.id;
       const now = Date.now();
       const from = now - 30 * 864e5;
-      const focus = new Set(cls.students.filter((x) => profile(cls, x, { since: from, tags: settings().tags, weights: settings().gradeWeights }).status === 'focus').map((x) => x.id));
+      const focus = new Set(cls.students.filter((x) => profile(cls, x, { since: from, tags: settings().tags, settings: settings() }).status === 'focus').map((x) => x.id));
       const ids = K.chooseObserved(cls.students, n, { now, focus, absent: K.absentIds(cls, today) });
       changeClass((c) => {
         c.observe = { day: today, ids, done: [], hidden: false };

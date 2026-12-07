@@ -39,11 +39,12 @@ export function profileEditor(s, tags, update) {
   ];
 }
 
-export function initSupport({ core, change, imported }) {
+// subject(): the subject open in the Noten tab, for sheets that do not say which.
+export function initSupport({ core, change, imported, subject = () => '' }) {
   let classId = null;
   let since = 0;
   const open = new Set(); // students whose details are shown
-  let pending = []; // sheets waiting in the import dialog: { sheet, classId, add }
+  let pending = []; // sheets waiting in the import dialog: { sheet, classId, subject, add }
 
   const cls = () => core.state.classes.find((c) => c.id === classId);
   const fail = (e) => { if (e.name !== 'AbortError') notify('Excel-Import', e.message); };
@@ -58,7 +59,7 @@ export function initSupport({ core, change, imported }) {
     const c = cls();
     if (!c) return;
     const tags = core.state.settings.tags;
-    const rows = c.students.map((s) => ({ s, p: G.profile(c, s, { since, tags, weights: core.state.settings.gradeWeights }) }))
+    const rows = c.students.map((s) => ({ s, p: G.profile(c, s, { since, tags, settings: core.state.settings }) }))
       .sort((a, b) => RANK[a.p.status] - RANK[b.p.status] || b.p.focus.length - a.p.focus.length || a.s.name.localeCompare(b.s.name, 'de'));
 
     const n = (status) => rows.filter((r) => r.p.status === status).length;
@@ -130,10 +131,19 @@ export function initSupport({ core, change, imported }) {
     if (!sheets.length) throw new Error('In der Datei steht keine Tabelle mit einer Spalte „Name“ und Punkten.');
     // A class named in the sheet (or file); else the class whose report is open.
     const guess = (sheet) => core.state.classes.find((c) => sameClass(c.name, sheet.cls))?.id ?? classId ?? '';
-    pending = sheets.map((sheet) => ({ sheet, classId: guess(sheet), add: false }));
+    pending = sheets.map((sheet) => ({ sheet, classId: guess(sheet), add: false, file: file.name }));
+    for (const p of pending) p.subject = guessSubject(p);
     $('#xlsx-file').textContent = file.name;
     renderImport();
     $('#xlsx').showModal();
+  }
+
+  // A subject of the class named in the sheet ("Fach: Physik"), its name ("8a-Phy") or the file name;
+  // else the one open in the Noten tab, else the class's first.
+  function guessSubject(p) {
+    const own = core.state.classes.find((k) => k.id === p.classId)?.subjects ?? [];
+    const words = `${p.sheet.subject ?? ''} ${p.sheet.sheet} ${p.file}`.toLowerCase().split(/[^a-zäöüß]+/).filter((w) => w.length >= 3);
+    return own.find((x) => words.some((w) => x.toLowerCase().startsWith(w))) ?? (own.includes(subject()) ? subject() : own[0] ?? '');
   }
 
   function renderImport() {
@@ -149,15 +159,18 @@ export function initSupport({ core, change, imported }) {
           ? `${G.KINDS[kind]} mit ${items[0].max ?? '?'} BE vom ${dateDe(items[0].date) || '–'}, ${p.sheet.students.length} geschrieben`
             + (p.sheet.students.some((x) => x.zp) ? ', mit Zusatzpunkten (ZP)' : '')
           : `${items.length} ${G.KINDS[kind]}${items.length === 1 ? '' : 's'}: ${items.map((i) => i.title).join(', ') || '–'}`;
-      const same = c && p.sheet.whole && c.results.find((r) => r.kind === kind && r.title === items[0].title);
+      const same = c && p.sheet.whole && c.results.find((r) => G.sameResult(c, r, { kind, title: items[0].title, subject: p.subject }));
       return el('li', {},
         el('div', { className: 'row' },
           el('strong', { textContent: `Blatt „${p.sheet.sheet}“${p.sheet.subject ? ` · ${p.sheet.subject}` : ''}` }),
           el('span', { className: 'spacer' }),
           el('label', { className: 'inline' }, 'Klasse',
-            el('select', { onchange: (e) => { p.classId = e.target.value; renderImport(); } },
+            el('select', { onchange: (e) => { p.classId = e.target.value; p.subject = guessSubject(p); renderImport(); } },
               el('option', { value: '', textContent: '– nicht importieren –', selected: !c }),
-              ...[...classes].sort(byName).map((k) => el('option', { value: k.id, textContent: k.name, selected: k === c }))))),
+              ...[...classes].sort(byName).map((k) => el('option', { value: k.id, textContent: k.name, selected: k === c })))),
+          kind !== 'zp' && c?.subjects.length ? el('label', { className: 'inline' }, 'Fach',
+            el('select', { onchange: (e) => { p.subject = e.target.value; renderImport(); } },
+              ...c.subjects.map((x) => el('option', { value: x, textContent: x, selected: x === p.subject })))) : ''),
         kind === 'zp' ? '' : el('div', { className: 'row' },
           el('label', { className: 'inline' }, 'Art',
             el('select', { onchange: (e) => { p.sheet.kind = e.target.value; renderImport(); } },
@@ -208,8 +221,8 @@ export function initSupport({ core, change, imported }) {
         for (const p of chosen) {
           const c = st.classes.find((k) => k.id === p.classId);
           if (!c) continue;
-          const r = G.importSheet(c, p.sheet, p.add);
-          done.push(`${c.name}: ${r.matched + r.added} Schüler, ${p.sheet.kind === 'zp' ? 'Zusatzpunkte' : p.sheet.whole ? `${G.KINDS[p.sheet.kind]} „${p.sheet.items[0].title}“` : `${p.sheet.items.length} ${G.KINDS[p.sheet.kind]}${p.sheet.items.length === 1 ? '' : 's'}`}${p.sheet.grades ? ', Noten' : ''}`);
+          const r = G.importSheet(c, p.sheet, p.add, c.subjects.includes(p.subject) ? p.subject : '');
+          done.push(`${c.name}${p.subject && p.sheet.kind !== 'zp' ? ` ${p.subject}` : ''}: ${r.matched + r.added} Schüler, ${p.sheet.kind === 'zp' ? 'Zusatzpunkte' : p.sheet.whole ? `${G.KINDS[p.sheet.kind]} „${p.sheet.items[0].title}“` : `${p.sheet.items.length} ${G.KINDS[p.sheet.kind]}${p.sheet.items.length === 1 ? '' : 's'}`}${p.sheet.grades ? ', Noten' : ''}`);
         }
       });
     }
